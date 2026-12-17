@@ -1,0 +1,16 @@
+# Runtime data, dev salt and local builds
+tmp/
+*.sqlite*
+security-salt
+.env
+.env.*
+!.env.example
+
+# Built binaries
+/cake
+/gophercrm-v2
+/bin/
+*.test
+*.out
+
+.DS_Store

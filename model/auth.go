@@ -1,0 +1,254 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/gocake-dev/gocake/authentication"
+	"github.com/gocake-dev/gocake/authorization"
+	"github.com/gocake-dev/gocake/database"
+	"github.com/gocake-dev/gocake/orm"
+)
+
+// GopherCRM auth domain errors (HTTP-agnostic; translated centrally in Application.Handle).
+var (
+	ErrWeakPassword           = errors.New("password must be at least 8 characters")
+	ErrEmailAlreadyRegistered = errors.New("an account with this email already exists")
+	ErrForbidden              = errors.New("insufficient permissions")
+)
+
+// AuthService composes GoCake's authentication.JWTFlow[User] with GopherCRM's
+// RBAC RolePermissionPolicy and first-user-admin registration policy.
+type AuthService struct {
+	*authentication.JWTFlow[User]
+	tables *Tables
+	policy *authorization.RolePermissionPolicy
+}
+
+// NewAuthService constructs GopherCRM 2.0's AuthService with JWT + API Key
+// authentication and DB-backed custom-role RBAC resolution.
+func NewAuthService(tables *Tables, jwtSecret string) *AuthService {
+	flow := authentication.NewJWTFlow(tables.Users.Table, authentication.JWTFlowConfig{
+		Secret:        []byte(strings.TrimSpace(jwtSecret)),
+		Finder:        "active",
+		EnableAPIKeys: true,
+	})
+	return &AuthService{
+		JWTFlow: flow,
+		tables:  tables,
+		policy:  NewRBACPolicy(tables),
+	}
+}
+
+// Policy returns GopherCRM's declarative RBAC policy.
+func (s *AuthService) Policy() *authorization.RolePermissionPolicy {
+	return s.policy
+}
+
+// EffectivePermissions returns the resolved permission->scope map for user so
+// headless UI clients can render role- and custom-role-aware navigation and actions.
+func (s *AuthService) EffectivePermissions(ctx context.Context, user *User) map[string]string {
+	if user == nil || user.Role == "" {
+		return map[string]string{}
+	}
+	if cr, err := s.tables.CustomRoles.Find().Where(map[string]any{"CustomRoles.name": user.Role}).First(ctx); err == nil && cr != nil {
+		return cr.PermissionMap()
+	}
+	if grants, ok := systemRoleGrants()[user.Role]; ok {
+		out := make(map[string]string, len(grants))
+		for k, v := range grants {
+			out[k] = v
+		}
+		return out
+	}
+	return map[string]string{}
+}
+
+func systemRoleGrants() map[string]map[string]string {
+	all := authorization.PermissionScopeAll
+	own := authorization.PermissionScopeOwn
+	return map[string]map[string]string{
+		RoleAdmin: {"*": all},
+		RoleSales: {
+			"leads.index": own, "leads.view": own, "leads.add": all, "leads.edit": own, "leads.delete": own, "leads.convert": own,
+			"customers.index": own, "customers.view": own, "customers.add": all, "customers.edit": own,
+			"companies.index": all, "companies.view": all, "companies.add": all, "companies.edit": own,
+			"deals.index": own, "deals.view": own, "deals.add": all, "deals.edit": own, "deals.delete": own,
+			"products.index": all, "products.view": all,
+			"quotes.index": own, "quotes.view": own, "quotes.add": all, "quotes.edit": own, "quotes.delete": own,
+			"tickets.index": all, "tickets.view": all,
+			"tasks.index": own, "tasks.view": own, "tasks.add": all, "tasks.edit": own, "tasks.delete": own,
+			"labels.index": all, "labels.view": all, "labels.add": all,
+			"notifications.index": own, "notifications.view": own, "notifications.edit": own,
+			"dashboard.view": own, "apikeys.manage": own,
+			"aeo.view": all, "aeo.manage": all, "aeo_prompts.index": all, "aeo_prompts.view": all, "aeo_prompts.add": all, "aeo_prompts.edit": all,
+		},
+		RoleSupport: {
+			"customers.index": all, "customers.view": all,
+			"companies.index": all, "companies.view": all,
+			"tickets.index": own, "tickets.view": own, "tickets.add": all, "tickets.edit": own,
+			"tasks.index": own, "tasks.view": own, "tasks.add": all, "tasks.edit": own,
+			"labels.index": all, "labels.view": all,
+			"notifications.index": own, "notifications.view": own, "notifications.edit": own,
+			"dashboard.view": own, "apikeys.manage": own,
+			"aeo.view": all, "aeo_prompts.index": all, "aeo_prompts.view": all,
+		},
+		RoleCustomer: {
+			"tickets.index": own, "tickets.view": own,
+		},
+	}
+}
+
+// NewRBACPolicy defines GopherCRM's role permission matrix using GoCake's
+// native authorization.RolePermissionPolicy ("all" vs "own" scopes) plus a
+// dynamic ScopeResolver backed by custom_roles.
+func NewRBACPolicy(tables *Tables) *authorization.RolePermissionPolicy {
+	resolver := func(ctx context.Context, ident authentication.Identity, permKey string) (string, bool, error) {
+		if tables == nil || tables.CustomRoles == nil {
+			return "", false, nil
+		}
+		u, ok := ident.OriginalData().(*User)
+		if !ok || u == nil || u.Role == "" {
+			return "", false, nil
+		}
+		cr, err := tables.CustomRoles.Find().Where(map[string]any{"CustomRoles.name": u.Role}).First(ctx)
+		if err != nil || cr == nil {
+			return "", false, err
+		}
+		sc, ok := authorization.MatchPermissionMap(cr.PermissionMap(), permKey)
+		return sc, ok, nil
+	}
+	return authorization.NewRolePermissionPolicy(systemRoleGrants(), authorization.WithScopeResolver(resolver))
+}
+
+// AdminUpdateUserRole changes targetUserID's role, guarding the last active admin
+// and recording a role audit log entry.
+func (s *AuthService) AdminUpdateUserRole(ctx context.Context, actorID, targetUserID int, newRole string) (*User, error) {
+	newRole = strings.ToLower(strings.TrimSpace(newRole))
+	if newRole == "" {
+		return nil, errors.New("role is required")
+	}
+	var updated *User
+	err := s.tables.Users.Transactional(ctx, func(txCtx context.Context) error {
+		u, err := s.tables.Users.GetForUpdate(txCtx, targetUserID)
+		if err != nil {
+			return err
+		}
+		if u.Role == RoleAdmin && newRole != RoleAdmin && u.IsActive {
+			admins, err := s.tables.Users.Find().Find("active").Where(map[string]any{"Users.role": RoleAdmin}).Count(txCtx)
+			if err != nil {
+				return err
+			}
+			if admins <= 1 {
+				return ErrLastActiveAdmin
+			}
+		}
+		oldRole := u.Role
+		u.Role = newRole
+		if err := s.tables.Users.SaveOrFail(txCtx, u); err != nil {
+			return err
+		}
+		if err := s.tables.WriteAudit(txCtx, "role", "role.changed", &actorID, &u.ID, map[string]any{"from": oldRole, "to": newRole}); err != nil {
+			return err
+		}
+		updated = u
+		return nil
+	})
+	return updated, err
+}
+
+// AdminSetUserActive activates or deactivates a user, guarding the last active admin,
+// revoking sessions on deactivation, and recording an audit log entry.
+func (s *AuthService) AdminSetUserActive(ctx context.Context, actorID, targetUserID int, active bool) (*User, error) {
+	var updated *User
+	err := s.tables.Users.Transactional(ctx, func(txCtx context.Context) error {
+		u, err := s.tables.Users.GetForUpdate(txCtx, targetUserID)
+		if err != nil {
+			return err
+		}
+		if !active && u.Role == RoleAdmin && u.IsActive {
+			admins, err := s.tables.Users.Find().Find("active").Where(map[string]any{"Users.role": RoleAdmin}).Count(txCtx)
+			if err != nil {
+				return err
+			}
+			if admins <= 1 {
+				return ErrLastActiveAdmin
+			}
+		}
+		u.IsActive = active
+		if !active {
+			u.TokenVersion++
+		}
+		if err := s.tables.Users.SaveOrFail(txCtx, u); err != nil {
+			return err
+		}
+		act := "user.activated"
+		if !active {
+			act = "user.deactivated"
+		}
+		if err := s.tables.WriteAudit(txCtx, "role", act, &actorID, &u.ID, map[string]any{"is_active": active}); err != nil {
+			return err
+		}
+		updated = u
+		return nil
+	})
+	return updated, err
+}
+
+// Register creates a new active user (first account becomes admin; subsequent
+// accounts default to sales — role is never client-controlled) and returns an
+// initial access/refresh token pair.
+func (s *AuthService) Register(ctx context.Context, email, name, password string) (*authentication.JWTTokenPair[User], error) {
+	if len(password) < 8 {
+		return nil, ErrWeakPassword
+	}
+	hash, err := s.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+
+	var user *User
+	err = s.tables.Users.Transactional(ctx, func(txCtx context.Context) error {
+		count, err := s.tables.Users.Find().ApplyOptions(orm.WithTrashed()).Count(txCtx)
+		if err != nil {
+			return err
+		}
+		role := RoleSales
+		if count == 0 {
+			role = RoleAdmin
+		}
+
+		u, err := s.tables.Users.NewEntity(txCtx, map[string]any{
+			"email": email,
+			"name":  strings.TrimSpace(name),
+		})
+		if err != nil {
+			return err
+		}
+		if u.HasErrors() {
+			return &CustomerValidationError{Errors: u.Errors()}
+		}
+		u.PasswordHash = hash
+		u.Role = role
+		u.IsActive = true
+		u.TokenVersion = 1
+
+		if err := s.tables.Users.SaveOrFail(txCtx, u); err != nil {
+			if database.IsUniqueViolation(err) {
+				return ErrEmailAlreadyRegistered
+			}
+			var failed *orm.PersistenceFailedError
+			if errors.As(err, &failed) && failed.HasRule("email", "_isUnique") {
+				return ErrEmailAlreadyRegistered
+			}
+			return err
+		}
+		user = u
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.IssueTokenPair(ctx, user)
+}
