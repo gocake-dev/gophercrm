@@ -43,6 +43,13 @@ func newTestApp(t *testing.T) (*app.Application, http.Handler) {
 	t.Cleanup(func() { datasource.Drop("default") })
 
 	a := app.New()
+	migrate(t, a)
+	return a, cakehttp.NewServer(a, cakehttp.ServerConfig{}, slog.New(slog.DiscardHandler))
+}
+
+// migrate runs the pending migrations and leaves a bootstrapped.
+func migrate(t *testing.T, a *app.Application) {
+	t.Helper()
 	datasource.Drop("default")
 	out := consoletest.NewStubOutput()
 	errOut := consoletest.NewStubOutput()
@@ -55,7 +62,6 @@ func newTestApp(t *testing.T) (*app.Application, http.Handler) {
 	if err := a.Bootstrap(context.Background()); err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
-	return a, cakehttp.NewServer(a, cakehttp.ServerConfig{}, slog.New(slog.DiscardHandler))
 }
 
 func callAPI(t *testing.T, h http.Handler, method, target string, payload any, token string) (int, []byte) {

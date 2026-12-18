@@ -136,3 +136,30 @@ func TestOutboundSettingsFromEnvironment(t *testing.T) {
 		})
 	}
 }
+
+// Event lists saved as "a,b" before events were JSON are converted by the
+// WebhookEventsAsJSON migration, so those webhooks subscribe again.
+func TestLegacyWebhookEventListsAreMigrated(t *testing.T) {
+	a, h := newTestApp(t)
+	admin := registerUser(t, h, "admin@legacy.test", "Admin", "Secret!123")
+	id := mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "Old", "url": "https://example.com/h"}, admin.AccessToken)
+	conn, err := a.Tables().Users.Connection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if _, err := conn.Execute(ctx, "UPDATE webhooks SET events_json = ? WHERE id = ?", "lead.created,deal.updated", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Execute(ctx, "DELETE FROM phinxlog WHERE version = ?", 20261218000300); err != nil {
+		t.Fatal(err)
+	}
+	migrate(t, a)
+	hook, err := a.Tables().Webhooks.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hook.EventsJSON != `["lead.created","deal.updated"]` || !hook.Subscribes("lead.created") || hook.Subscribes("ticket.created") {
+		t.Fatalf("events after the migration = %s", hook.EventsJSON)
+	}
+}

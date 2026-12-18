@@ -25,5 +25,6 @@ func Source() *migrations.Source {
 		Add(20261215000009, &CreateAEO{}).
 		Add(20261218000000, &AEORealRuns{}).
 		Add(20261218000100, &AddWebhookDeliveryAttempts{}).
-		Add(20261218000200, &AutomationRunsWithoutRecord{})
+		Add(20261218000200, &AutomationRunsWithoutRecord{}).
+		Add(20261218000300, &WebhookEventsAsJSON{})
 }
