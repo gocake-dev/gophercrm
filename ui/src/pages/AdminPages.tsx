@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, User } from '../api/client';
 import { ScaffoldResource } from '../components/ScaffoldResource';
-import { Alert, Badge, Button, Card, DataTable } from '../components/ui';
+import { Alert, Badge, Button, Card, DataTable, Modal } from '../components/ui';
 
 export const UsersPage: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
@@ -242,47 +242,141 @@ interface Webhook {
   is_active: boolean;
 }
 
-export const WebhooksPage: React.FC = () => (
-  <ScaffoldResource<Webhook>
-    title="Webhooks"
-    singular="Webhook"
-    endpoint="/webhooks"
-    listKey="webhooks"
-    permPrefix="webhooks"
-    columns={[
-      { key: 'name', label: 'Name' },
-      { key: 'url', label: 'URL' },
-      { key: 'events_json', label: 'Events' },
-      { key: 'is_active', label: 'Active', render: (w) => <Badge variant={w.is_active ? 'success' : 'default'}>{w.is_active ? 'Yes' : 'No'}</Badge> },
-    ]}
-    fields={[
-      { name: 'name', label: 'Name', required: true },
-      { name: 'url', label: 'Endpoint URL', required: true, placeholder: 'https://hooks.example.com/crm' },
-      { name: 'events_json', label: 'Events JSON', defaultValue: '["*"]' },
-      { name: 'is_active', label: 'Active', type: 'checkbox', defaultValue: true },
-    ]}
-    rowActions={[
-      {
-        label: 'Ping',
-        testId: 'webhook-ping',
-        perm: 'webhooks.edit',
-        onClick: async (w, _reload, setBanner) => {
-          const res = await api.post<{ delivery: { signature: string } }>(`/webhooks/${w.id}/ping`);
-          setBanner(`Ping signed (${res.delivery.signature.slice(0, 20)}...).`);
-        },
-      },
-      {
-        label: 'Rotate Secret',
-        testId: 'webhook-rotate',
-        perm: 'webhooks.edit',
-        onClick: async (w, _reload, setBanner) => {
-          const res = await api.post<{ secret: string }>(`/webhooks/${w.id}/rotate-secret`);
-          setBanner(`Secret rotated: ${res.secret}`);
-        },
-      },
-    ]}
-  />
-);
+interface WebhookDelivery {
+  id: number;
+  event: string;
+  status: 'pending' | 'delivered' | 'failed';
+  status_code: number;
+  attempts: number;
+  last_error: string;
+  created_at: string;
+}
+
+/** The events a webhook may subscribe to; the API lists them with a webhook's deliveries. */
+const WEBHOOK_EVENTS = [
+  'lead.created',
+  'lead.converted',
+  'customer.created',
+  'deal.created',
+  'deal.stage_changed',
+  'ticket.created',
+  'quote.sent',
+  'quote.accepted',
+  'quote.rejected',
+  'form.submitted',
+];
+
+/** The events a webhook subscribes to; none means every event. */
+function webhookEvents(w: { events_json?: unknown }): string[] {
+  try {
+    const parsed: unknown = JSON.parse(String(w.events_json ?? '[]'));
+    return Array.isArray(parsed) ? parsed.filter((e): e is string => typeof e === 'string' && e !== '*') : [];
+  } catch {
+    return [];
+  }
+}
+
+const DELIVERY_BADGE = { delivered: 'success', failed: 'danger', pending: 'default' } as const;
+
+export const WebhooksPage: React.FC = () => {
+  const [log, setLog] = useState<{ webhook: Webhook; items: WebhookDelivery[] } | null>(null);
+
+  return (
+    <>
+      <ScaffoldResource<Webhook>
+        title="Webhooks"
+        singular="Webhook"
+        endpoint="/webhooks"
+        listKey="webhooks"
+        permPrefix="webhooks"
+        columns={[
+          { key: 'name', label: 'Name' },
+          { key: 'url', label: 'URL' },
+          {
+            key: 'events_json',
+            label: 'Events',
+            render: (w) => {
+              const events = webhookEvents(w);
+              return events.length === 0 ? <Badge variant="primary">All events</Badge> : <span className="muted">{events.join(', ')}</span>;
+            },
+          },
+          { key: 'is_active', label: 'Active', render: (w) => <Badge variant={w.is_active ? 'success' : 'default'}>{w.is_active ? 'Yes' : 'No'}</Badge> },
+        ]}
+        fields={[
+          { name: 'name', label: 'Name', required: true },
+          { name: 'url', label: 'Endpoint URL', required: true, placeholder: 'https://hooks.example.com/crm' },
+          {
+            name: 'events',
+            label: 'Events',
+            type: 'checkboxes',
+            options: WEBHOOK_EVENTS.map((e) => ({ value: e, label: e })),
+            help: 'Leave all unticked to receive every event.',
+            fromRecord: webhookEvents,
+          },
+          { name: 'is_active', label: 'Active', type: 'checkbox', defaultValue: true },
+        ]}
+        transformPayload={({ events, ...rest }) => ({
+          ...rest,
+          events_json: JSON.stringify(Array.isArray(events) && events.length > 0 ? events : ['*']),
+        })}
+        rowActions={[
+          {
+            label: 'Ping',
+            testId: 'webhook-ping',
+            perm: 'webhooks.edit',
+            onClick: async (w, _reload, setBanner) => {
+              setBanner('');
+              const { delivery } = await api.post<{ delivery: WebhookDelivery }>(`/webhooks/${w.id}/ping`);
+              if (delivery.status !== 'delivered') throw new Error(`Ping failed: ${delivery.last_error}`);
+              setBanner(`Ping delivered: the endpoint answered HTTP ${delivery.status_code}.`);
+            },
+          },
+          {
+            label: 'Deliveries',
+            testId: 'webhook-deliveries',
+            onClick: async (w) => {
+              const res = await api.get<{ deliveries: WebhookDelivery[] }>(`/webhooks/${w.id}/deliveries`);
+              setLog({ webhook: w, items: res.deliveries ?? [] });
+            },
+          },
+          {
+            label: 'Rotate Secret',
+            testId: 'webhook-rotate',
+            perm: 'webhooks.edit',
+            onClick: async (w, _reload, setBanner) => {
+              const res = await api.post<{ secret: string }>(`/webhooks/${w.id}/rotate-secret`);
+              setBanner(`Secret rotated: ${res.secret}`);
+            },
+          },
+        ]}
+      />
+
+      {log && (
+        <Modal
+          title={`Deliveries — ${log.webhook.name}`}
+          ariaLabel="Webhook Deliveries"
+          maxWidth={820}
+          footer={<Button onClick={() => setLog(null)}>Close</Button>}
+        >
+          <DataTable<WebhookDelivery>
+            columns={[
+              { key: 'created_at', label: 'Queued', render: (d) => new Date(d.created_at).toLocaleString() },
+              { key: 'event', label: 'Event' },
+              { key: 'status', label: 'Status', render: (d) => <Badge variant={DELIVERY_BADGE[d.status] ?? 'default'}>{d.status}</Badge> },
+              { key: 'status_code', label: 'HTTP', render: (d) => (d.status_code > 0 ? d.status_code : '—') },
+              { key: 'attempts', label: 'Attempts' },
+              { key: 'last_error', label: 'Last error', render: (d) => d.last_error || '—' },
+            ]}
+            rows={log.items}
+            getRowKey={(d) => d.id}
+            getRowTestId={(d) => `webhook-delivery-${d.id}`}
+            emptyText="Nothing has been sent to this webhook yet."
+          />
+        </Modal>
+      )}
+    </>
+  );
+};
 
 interface Setting {
   id: number;

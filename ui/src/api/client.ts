@@ -22,8 +22,8 @@ export interface PagingMeta {
 
 export class APIError extends Error {
   status: number;
-  fieldErrors?: Record<string, string[] | string>;
-  constructor(status: number, message: string, fieldErrors?: Record<string, string[] | string>) {
+  fieldErrors?: Record<string, string>;
+  constructor(status: number, message: string, fieldErrors?: Record<string, string>) {
     super(message);
     this.status = status;
     this.fieldErrors = fieldErrors;
@@ -93,23 +93,28 @@ async function refreshSession(): Promise<SessionRecord | null> {
   return inFlightRefresh;
 }
 
-function extractErrorMessage(status: number, body: unknown): { msg: string; fields?: Record<string, string[] | string> } {
+/** The first message of a field's errors, whichever shape the API used. */
+function firstFieldMessage(val: unknown): string | undefined {
+  if (typeof val === 'string') return val;
+  if (Array.isArray(val)) return typeof val[0] === 'string' ? val[0] : undefined;
+  if (val && typeof val === 'object') {
+    const first = Object.values(val as Record<string, unknown>)[0];
+    return typeof first === 'string' ? first : undefined;
+  }
+  return undefined;
+}
+
+function extractErrorMessage(status: number, body: unknown): { msg: string; fields?: Record<string, string> } {
   if (body && typeof body === 'object') {
     const b = body as Record<string, unknown>;
-    const fields = (b.errors && typeof b.errors === 'object' ? b.errors : undefined) as Record<string, unknown> | undefined;
-    if (fields) {
-      const firstKey = Object.keys(fields)[0];
-      const val = fields[firstKey];
-      let detail: string | undefined;
-      if (Array.isArray(val) && typeof val[0] === 'string') {
-        detail = val[0];
-      } else if (typeof val === 'string') {
-        detail = val;
-      } else if (val && typeof val === 'object') {
-        const firstMsg = Object.values(val as Record<string, unknown>)[0];
-        if (typeof firstMsg === 'string') detail = firstMsg;
+    if (b.errors && typeof b.errors === 'object') {
+      const fields: Record<string, string> = {};
+      for (const [name, val] of Object.entries(b.errors as Record<string, unknown>)) {
+        const detail = firstFieldMessage(val);
+        if (detail) fields[name] = detail;
       }
-      if (detail) return { msg: `${firstKey}: ${detail}` };
+      const firstKey = Object.keys(fields)[0];
+      if (firstKey) return { msg: `${firstKey}: ${fields[firstKey]}`, fields };
     }
     if (typeof b.message === 'string' && b.message) return { msg: b.message };
     if (typeof b.error === 'string' && b.error) return { msg: b.error };

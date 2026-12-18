@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, APIError } from '../api/client';
 import { ScaffoldResource } from '../components/ScaffoldResource';
-import { Alert, Badge, Button, Card, FormField, Modal } from '../components/ui';
+import { Alert, Badge, Button, Card, DataTable, FormField, Modal } from '../components/ui';
 
 export interface FormFieldSchema {
   name: string;
@@ -133,15 +133,29 @@ export const FormsPage: React.FC = () => {
           { name: 'name', label: 'Form Name', required: true },
           { name: 'slug', label: 'Slug', required: true, placeholder: 'contact-us' },
           { name: 'target_type', label: 'Target Type', type: 'select', defaultValue: 'lead', options: [{ value: 'lead', label: 'Lead' }, { value: 'ticket', label: 'Support Ticket' }] },
-          { name: 'allowed_origins', label: 'Allowed Origins (comma-separated)', placeholder: 'https://example.com' },
-          { name: 'min_submit_seconds', label: 'Min Submit Seconds (Time Trap)', type: 'number', defaultValue: 0 },
-          { name: 'double_opt_in', label: 'Require Double Opt-In', type: 'checkbox', defaultValue: false },
+          {
+            name: 'allowed_origins',
+            label: 'Allowed Origins',
+            placeholder: 'https://example.com',
+            help: 'Comma-separated. Leave empty to accept submissions from any site.',
+          },
+          {
+            name: 'min_submit_seconds',
+            label: 'Min Submit Seconds (Time Trap)',
+            type: 'number',
+            defaultValue: 0,
+            help: 'A submission sent faster than this is treated as spam.',
+          },
+          {
+            name: 'double_opt_in',
+            label: 'Require Double Opt-In',
+            type: 'checkbox',
+            defaultValue: false,
+            help: 'The visitor confirms by a link sent to the email they entered; the form needs an "email" field.',
+          },
           { name: 'is_active', label: 'Active', type: 'checkbox', defaultValue: true },
         ]}
-        transformPayload={(raw) => ({
-          ...raw,
-          fields_json: raw.fields_json || JSON.stringify(DEFAULT_FORM_FIELDS),
-        })}
+        transformPayload={(raw, editing) => (editing ? raw : { ...raw, fields_json: JSON.stringify(DEFAULT_FORM_FIELDS) })}
         rowActions={[
           {
             label: 'Edit Fields',
@@ -259,8 +273,12 @@ export const FormsPage: React.FC = () => {
             subModal.items.map((s) => (
               <Card key={s.id} style={{ padding: 10, marginBottom: 8 }}>
                 <div className="space-between">
-                  <Badge variant={s.is_spam ? 'danger' : 'success'}>{s.status}</Badge>
-                  {s.confirm_token && <code>token: {s.confirm_token}</code>}
+                  <Badge variant={s.is_spam ? 'danger' : s.status === 'pending_confirm' ? 'warning' : 'success'}>{s.status}</Badge>
+                  {s.status === 'pending_confirm' && s.confirm_token && (
+                    <Link to={`/public/forms/confirm/${s.confirm_token}`} data-testid={`confirm-link-${s.id}`}>
+                      Confirmation page
+                    </Link>
+                  )}
                 </div>
                 <code>{s.payload_json}</code>
               </Card>
@@ -275,11 +293,15 @@ export const FormsPage: React.FC = () => {
 export const PublicFormPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const [formTitle, setFormTitle] = useState(slug ?? 'Contact Form');
-  const [fields, setFields] = useState<FormFieldSchema[]>(DEFAULT_FORM_FIELDS);
+  const [fields, setFields] = useState<FormFieldSchema[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [honeypot, setHoneypot] = useState('');
+  const [loadedAt, setLoadedAt] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [submitted, setSubmitted] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [outcome, setOutcome] = useState<'' | 'received' | 'confirm'>('');
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!slug) return;
@@ -287,25 +309,31 @@ export const PublicFormPage: React.FC = () => {
     api.get<{ form: { name: string; fields_json: string } }>(`/public/forms/${slug}`, { auth: false })
       .then((res) => {
         setFormTitle(res.form.name || slug);
-        const parsed = parseFormFields(res.form.fields_json);
-        if (parsed.length > 0) setFields(parsed);
+        setFields(parseFormFields(res.form.fields_json));
+        setLoadedAt(Date.now());
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Form not found'))
+      .catch(() => setMissing(true))
       .finally(() => setLoading(false));
   }, [slug]);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setFieldErrors({});
     try {
-      await api.post(`/public/forms/${slug}/submit`, {
+      const res = await api.post<{ requires_confirmation?: boolean }>(`/public/forms/${slug}/submit`, {
         answers,
-        _hp: '',
-        elapsed_seconds: 5,
+        _hp: honeypot,
+        elapsed_seconds: Math.floor((Date.now() - loadedAt) / 1000),
       }, { auth: false });
-      setSubmitted(true);
+      setOutcome(res.requires_confirmation ? 'confirm' : 'received');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Submission failed');
+      if (err instanceof APIError && err.fieldErrors) {
+        setFieldErrors(err.fieldErrors);
+        setError('Please check the highlighted fields.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Submission failed');
+      }
     }
   };
 
@@ -315,7 +343,11 @@ export const PublicFormPage: React.FC = () => {
     <div className="auth-page">
       <Card className="auth-card">
         <h1>{formTitle}</h1>
-        {submitted ? (
+        {missing ? (
+          <Alert variant="error">This form does not exist or is no longer open.</Alert>
+        ) : outcome === 'confirm' ? (
+          <Alert variant="success">Almost done: we sent you an email. Open its link to confirm your request.</Alert>
+        ) : outcome === 'received' ? (
           <Alert variant="success">Thank you! Your submission has been received.</Alert>
         ) : (
           <form onSubmit={onSubmit}>
@@ -327,6 +359,8 @@ export const PublicFormPage: React.FC = () => {
                 label={`${fld.label}${fld.required ? ' *' : ''}`}
                 type={fld.type}
                 required={fld.required}
+                inlineCheckbox={fld.type === 'checkbox'}
+                error={fieldErrors[fld.name]}
                 value={answers[fld.name] ?? ''}
                 checked={answers[fld.name] === 'true'}
                 placeholderOption={fld.type === 'select' ? 'Select...' : undefined}
@@ -335,8 +369,49 @@ export const PublicFormPage: React.FC = () => {
                 onCheckedChange={(checked) => setAnswers((a) => ({ ...a, [fld.name]: checked ? 'true' : 'false' }))}
               />
             ))}
+            {/* Spam trap: people never see or reach this input, bots fill it in. */}
+            <div className="honeypot" aria-hidden="true">
+              <label htmlFor="pf-website">Website</label>
+              <input id="pf-website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
+            </div>
             <Button type="submit" variant="primary" fullWidth>Submit</Button>
           </form>
+        )}
+      </Card>
+    </div>
+  );
+};
+
+/** The page the link of a double opt-in email opens: one click confirms the request. */
+export const PublicFormConfirmPage: React.FC = () => {
+  const { token } = useParams<{ token: string }>();
+  const [state, setState] = useState<'ask' | 'working' | 'done' | 'invalid'>('ask');
+
+  const confirm = async () => {
+    setState('working');
+    try {
+      await api.post(`/public/forms/confirm/${token}`, undefined, { auth: false });
+      setState('done');
+    } catch {
+      setState('invalid');
+    }
+  };
+
+  return (
+    <div className="auth-page">
+      <Card className="auth-card">
+        <h1>Confirm your request</h1>
+        {state === 'done' ? (
+          <Alert variant="success">Thank you! Your request is confirmed.</Alert>
+        ) : state === 'invalid' ? (
+          <Alert variant="error">This confirmation link is not valid or was already used.</Alert>
+        ) : (
+          <>
+            <p className="muted">Please confirm that you sent this request.</p>
+            <Button variant="primary" fullWidth disabled={state === 'working'} onClick={() => void confirm()}>
+              {state === 'working' ? 'Confirming...' : 'Confirm my request'}
+            </Button>
+          </>
         )}
       </Card>
     </div>
@@ -352,22 +427,56 @@ interface AutomationRule {
   is_active: boolean;
 }
 
+interface AutomationRun {
+  id: number;
+  entity_type: string;
+  entity_id: number | null;
+  dry_run: boolean;
+  status: string;
+  log_json: string;
+  created_at: string;
+}
+
+const AUTOMATION_TRIGGERS = [
+  { value: 'lead.created', label: 'A lead is created' },
+  { value: 'deal.stage_changed', label: 'A deal changes stage' },
+  { value: 'ticket.created', label: 'A ticket is created' },
+  { value: 'schedule.daily', label: 'Every day (schedule)' },
+];
+
+function runLog(run: { log_json: string }): string[] {
+  try {
+    const parsed: unknown = JSON.parse(run.log_json);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 export const AutomationsPage: React.FC = () => {
   const [runModal, setRunModal] = useState<AutomationRule | null>(null);
+  const [history, setHistory] = useState<{ rule: AutomationRule; runs: AutomationRun[] } | null>(null);
   const [entityType, setEntityType] = useState('lead');
   const [entityId, setEntityId] = useState('1');
   const [dryRun, setDryRun] = useState(true);
   const [runOutput, setRunOutput] = useState('');
+  const [runError, setRunError] = useState('');
 
   const execute = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!runModal) return;
-    const res = await api.post<{ run: { status: string; log_json: string } }>(`/automations/${runModal.id}/run`, {
-      entity_type: entityType,
-      entity_id: Number(entityId),
-      dry_run: dryRun,
-    });
-    setRunOutput(`${res.run.status}: ${res.run.log_json}`);
+    setRunOutput('');
+    setRunError('');
+    try {
+      const res = await api.post<{ run: AutomationRun }>(`/automations/${runModal.id}/run`, {
+        entity_type: entityType,
+        entity_id: entityType === 'schedule' ? 0 : Number(entityId),
+        dry_run: dryRun,
+      });
+      setRunOutput(`${res.run.status}: ${runLog(res.run).join('; ')}`);
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : 'The rule could not be run');
+    }
   };
 
   return (
@@ -381,19 +490,32 @@ export const AutomationsPage: React.FC = () => {
         columns={[
           { key: 'name', label: 'Name' },
           { key: 'trigger_event', label: 'Trigger', render: (r) => <Badge variant="primary">{r.trigger_event}</Badge> },
-          { key: 'is_active', label: 'Active', render: (r) => (r.is_active ? 'Yes' : 'No') },
+          { key: 'is_active', label: 'Active', render: (r) => <Badge variant={r.is_active ? 'success' : 'default'}>{r.is_active ? 'Yes' : 'No'}</Badge> },
         ]}
         fields={[
           { name: 'name', label: 'Rule Name', required: true },
           {
             name: 'trigger_event',
-            label: 'Trigger Event',
+            label: 'Runs When',
             type: 'select',
             defaultValue: 'lead.created',
-            options: ['lead.created', 'deal.stage_changed', 'ticket.created', 'schedule.daily'].map((v) => ({ value: v, label: v })),
+            options: AUTOMATION_TRIGGERS,
+            help: 'An active rule runs by itself each time this happens.',
           },
-          { name: 'conditions_json', label: 'Conditions JSON', type: 'textarea', defaultValue: '{"field":"status","equals":"new"}' },
-          { name: 'steps_json', label: 'Steps JSON', type: 'textarea', defaultValue: '[{"type":"create_task","title":"Follow up"}]' },
+          {
+            name: 'conditions_json',
+            label: 'Condition (JSON)',
+            type: 'textarea',
+            defaultValue: '{}',
+            help: 'Optional, e.g. {"field":"stage","equals":"won"}. Fields: lead status, source; deal stage; ticket priority, status.',
+          },
+          {
+            name: 'steps_json',
+            label: 'Steps (JSON)',
+            type: 'textarea',
+            defaultValue: '[{"type":"create_task","title":"Follow up"}]',
+            help: 'Step types: create_task (title, body, user_id), notify_user (title, body, user_id), assign_owner (user_id).',
+          },
           { name: 'is_active', label: 'Active', type: 'checkbox', defaultValue: true },
         ]}
         rowActions={[
@@ -404,7 +526,17 @@ export const AutomationsPage: React.FC = () => {
             variant: 'primary',
             onClick: (r) => {
               setRunOutput('');
+              setRunError('');
+              setEntityType(r.trigger_event === 'schedule.daily' ? 'schedule' : r.trigger_event.split('.')[0]);
               setRunModal(r);
+            },
+          },
+          {
+            label: 'History',
+            testId: 'automation-history',
+            onClick: async (r) => {
+              const res = await api.get<{ runs: AutomationRun[] }>(`/automations/${r.id}/runs`);
+              setHistory({ rule: r, runs: res.runs ?? [] });
             },
           },
         ]}
@@ -413,20 +545,24 @@ export const AutomationsPage: React.FC = () => {
       {runModal && (
         <Modal title={`Run — ${runModal.name}`} ariaLabel="Run Automation Rule">
           {runOutput && <Alert variant="success" data-testid="automation-run-output">{runOutput}</Alert>}
+          {runError && <Alert variant="error">{runError}</Alert>}
           <form onSubmit={execute}>
             <FormField
               id="auto-type"
-              label="Entity Type"
+              label="Run On"
               type="select"
               value={entityType}
               onChange={setEntityType}
               options={[
-                { value: 'lead', label: 'lead' },
-                { value: 'deal', label: 'deal' },
-                { value: 'ticket', label: 'ticket' },
+                { value: 'lead', label: 'A lead' },
+                { value: 'deal', label: 'A deal' },
+                { value: 'ticket', label: 'A ticket' },
+                { value: 'schedule', label: 'No record (schedule)' },
               ]}
             />
-            <FormField id="auto-id" label="Entity ID" type="number" value={entityId} onChange={setEntityId} required />
+            {entityType !== 'schedule' && (
+              <FormField id="auto-id" label="Record ID" type="number" value={entityId} onChange={setEntityId} required />
+            )}
             <FormField
               id="auto-dry"
               label="Dry run (simulate without modifying records)"
@@ -440,6 +576,34 @@ export const AutomationsPage: React.FC = () => {
               <Button type="submit" variant="primary">Execute Rule</Button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {history && (
+        <Modal
+          title={`History — ${history.rule.name}`}
+          ariaLabel="Automation Run History"
+          maxWidth={820}
+          footer={<Button onClick={() => setHistory(null)}>Close</Button>}
+        >
+          <DataTable<AutomationRun>
+            columns={[
+              { key: 'created_at', label: 'When', render: (r) => new Date(r.created_at).toLocaleString() },
+              { key: 'record', label: 'Record', render: (r) => (r.entity_id ? `${r.entity_type} #${r.entity_id}` : r.entity_type) },
+              {
+                key: 'status',
+                label: 'Outcome',
+                render: (r) => (
+                  <Badge variant={r.status === 'completed' ? 'success' : 'default'}>{r.dry_run ? `${r.status} (dry run)` : r.status}</Badge>
+                ),
+              },
+              { key: 'log', label: 'What happened', render: (r) => runLog(r).join('; ') },
+            ]}
+            rows={history.runs}
+            getRowKey={(r) => r.id}
+            getRowTestId={(r) => `automation-run-${r.id}`}
+            emptyText="This rule has not run yet."
+          />
         </Modal>
       )}
     </>

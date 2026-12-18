@@ -8,7 +8,7 @@ import { CompaniesPage, CustomersPage, DealsPage, LeadsPage, PipelineBoardPage }
 import { ProductsPage, PublicQuotePage, QuotesPage } from './pages/CommercePages';
 import { LabelsPage, TasksPage, TicketsPage } from './pages/SupportPages';
 import { APIKeysPage, AuditLogsPage, NotificationsPage, RolesPage, SettingsPage, UsersPage, WebhooksPage } from './pages/AdminPages';
-import { AutomationsPage, FormsPage, PublicFormPage } from './pages/AutomationPages';
+import { AutomationsPage, FormsPage, PublicFormConfirmPage, PublicFormPage } from './pages/AutomationPages';
 import { AEOCitationsPage, AEODashboardPage, AEOPromptsPage, AEOSettingsPage } from './pages/AEOPages';
 
 const Protected: React.FC<{ perm?: string; children: React.ReactNode }> = ({ perm, children }) => {
@@ -26,6 +26,7 @@ export const App: React.FC = () => (
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/public/quotes/:token" element={<PublicQuotePage />} />
+        <Route path="/public/forms/confirm/:token" element={<PublicFormConfirmPage />} />
         <Route path="/public/forms/:slug" element={<PublicFormPage />} />
 
         <Route path="/" element={<Protected><Layout /></Protected>}>

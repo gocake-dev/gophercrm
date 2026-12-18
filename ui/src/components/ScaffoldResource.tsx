@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, APIError, buildQuery, PagingMeta } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { Alert, Button, Card, DataTable, FormField, Modal } from './ui';
+import { Alert, Button, Card, CheckboxGroup, DataTable, FormField, Modal } from './ui';
 
 export interface FieldDef {
   name: string;
   label: string;
-  type?: 'text' | 'email' | 'number' | 'select' | 'textarea' | 'checkbox';
+  /** 'checkboxes' holds a string[] of the ticked options' values. */
+  type?: 'text' | 'email' | 'number' | 'select' | 'textarea' | 'checkbox' | 'checkboxes';
   required?: boolean;
   options?: Array<{ value: string; label: string }>;
-  defaultValue?: string | number | boolean;
+  defaultValue?: string | number | boolean | string[];
   placeholder?: string;
+  help?: React.ReactNode;
+  /** The field's form value for a record being edited, when it is not the record's property of the same name. */
+  fromRecord?: (record: Record<string, unknown>) => unknown;
 }
 
 export interface FilterDef {
@@ -49,7 +53,13 @@ export interface ScaffoldResourceProps<T extends { id: number }> {
   allowEdit?: boolean;
   allowDelete?: boolean;
   headerExtra?: React.ReactNode;
-  transformPayload?: (raw: Record<string, unknown>) => Record<string, unknown>;
+  /** Adjusts the payload before it is sent; editing is the record being edited, null for a new one. */
+  transformPayload?: (raw: Record<string, unknown>, editing: T | null) => Record<string, unknown>;
+}
+
+function emptyValue(f: FieldDef): unknown {
+  if (f.type === 'checkbox') return false;
+  return f.type === 'checkboxes' ? [] : '';
 }
 
 export function ScaffoldResource<T extends { id: number }>({
@@ -109,7 +119,7 @@ export function ScaffoldResource<T extends { id: number }>({
   const openCreate = () => {
     const init: Record<string, unknown> = {};
     for (const f of fields) {
-      init[f.name] = f.defaultValue ?? (f.type === 'checkbox' ? false : '');
+      init[f.name] = f.defaultValue ?? emptyValue(f);
     }
     setEditing(null);
     setFormState(init);
@@ -121,7 +131,7 @@ export function ScaffoldResource<T extends { id: number }>({
     const rec = item as unknown as Record<string, unknown>;
     const init: Record<string, unknown> = {};
     for (const f of fields) {
-      init[f.name] = rec[f.name] ?? (f.type === 'checkbox' ? false : '');
+      init[f.name] = (f.fromRecord ? f.fromRecord(rec) : rec[f.name]) ?? emptyValue(f);
     }
     setEditing(item);
     setFormState(init);
@@ -141,11 +151,13 @@ export function ScaffoldResource<T extends { id: number }>({
           if (val !== '' && val !== undefined && val !== null) payload[f.name] = Number(val);
         } else if (f.type === 'checkbox') {
           payload[f.name] = Boolean(val);
+        } else if (f.type === 'checkboxes') {
+          payload[f.name] = Array.isArray(val) ? val : [];
         } else if (val !== undefined) {
           payload[f.name] = val;
         }
       }
-      const finalPayload = transformPayload ? transformPayload(payload) : payload;
+      const finalPayload = transformPayload ? transformPayload(payload, editing) : payload;
       if (editing) {
         await api.put(`${endpoint}/${editing.id}`, finalPayload);
         setBanner(`${singular} updated.`);
@@ -290,7 +302,17 @@ export function ScaffoldResource<T extends { id: number }>({
       >
         {formError && <Alert variant="error">{formError}</Alert>}
         <form onSubmit={handleSubmit}>
-          {fields.map((f) => (
+          {fields.map((f) => f.type === 'checkboxes' ? (
+            <CheckboxGroup
+              key={f.name}
+              id={`field-${f.name}`}
+              label={f.label}
+              options={f.options ?? []}
+              help={f.help}
+              values={Array.isArray(formState[f.name]) ? (formState[f.name] as string[]) : []}
+              onChange={(values) => setFormState((s) => ({ ...s, [f.name]: values }))}
+            />
+          ) : (
             <FormField
               key={f.name}
               id={`field-${f.name}`}
@@ -299,6 +321,7 @@ export function ScaffoldResource<T extends { id: number }>({
               required={f.required}
               placeholder={f.placeholder}
               options={f.options}
+              help={f.help}
               value={f.type === 'checkbox' ? undefined : String(formState[f.name] ?? '')}
               checked={f.type === 'checkbox' ? Boolean(formState[f.name]) : undefined}
               onChange={(val) => setFormState((s) => ({ ...s, [f.name]: val }))}

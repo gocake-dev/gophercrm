@@ -20,6 +20,10 @@ export DATABASE_URL="sqlite:///$TMP_DIR/e2e.sqlite"
 export SECURITY_SALT="gophercrm-v2-e2e-salt-at-least-32-characters-long"
 export JWT_SECRET="gophercrm-v2-e2e-jwt-secret-at-least-32-chars-long"
 export CORS_ALLOWED_ORIGINS="http://127.0.0.1:15277,http://localhost:15277"
+# Webhook deliveries may reach the receiver the tests start on this machine;
+# by default the backend refuses private addresses and unusual ports.
+export OUTBOUND_ALLOWED_CIDRS="127.0.0.0/8"
+export OUTBOUND_ALLOWED_PORTS="${E2E_HOOK_PORT:-18879}"
 
 cd "$BACKEND_DIR"
 go build -o "$TMP_DIR/gophercrm-v2" ./cmd/cake

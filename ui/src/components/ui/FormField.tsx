@@ -31,6 +31,10 @@ export interface FormFieldProps {
   rows?: number;
   step?: string | number;
   disabled?: boolean;
+  /** A short explanation shown under the input. */
+  help?: React.ReactNode;
+  /** A validation message shown under the input; marks the field invalid. */
+  error?: React.ReactNode;
   /** Render checkbox and label side-by-side in a row (e.g. "Remember me"). */
   inlineCheckbox?: boolean;
   /** For type="password", renders an inline Show/Hide toggle button. */
@@ -54,12 +58,24 @@ export const FormField: React.FC<FormFieldProps> = ({
   rows = 3,
   step,
   disabled,
+  help,
+  error,
   inlineCheckbox = false,
   showPasswordToggle = false,
   className = '',
   style,
 }) => {
   const [showPw, setShowPw] = useState(false);
+  const notes = (
+    <>
+      {help && <div className="muted field-help">{help}</div>}
+      {error && (
+        <div className="field-error" role="alert" id={`${id}-error`}>
+          {error}
+        </div>
+      )}
+    </>
+  );
 
   if (type === 'checkbox' && inlineCheckbox) {
     return (
@@ -75,6 +91,7 @@ export const FormField: React.FC<FormFieldProps> = ({
         <label htmlFor={id} style={{ marginBottom: 0 }}>
           {label}
         </label>
+        {notes}
       </div>
     );
   }
@@ -147,6 +164,7 @@ export const FormField: React.FC<FormFieldProps> = ({
           onChange={(e) => onChange?.(e.target.value)}
         />
       )}
+      {notes}
     </div>
   );
 };

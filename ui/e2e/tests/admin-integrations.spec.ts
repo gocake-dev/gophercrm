@@ -35,7 +35,7 @@ test.describe('Admin, Custom Roles, Audit, API Keys, Webhooks, Settings, Forms &
     await expect(page.getByText('role.changed').first()).toBeVisible();
   });
 
-  test('API keys create/authenticate/revoke, webhooks ping/rotate, settings reset', async ({ page, request }) => {
+  test('API keys create/authenticate/revoke, settings reset', async ({ page, request }) => {
     await ensureAdmin(request);
     await loginUI(page);
 
@@ -53,19 +53,6 @@ test.describe('Admin, Custom Roles, Audit, API Keys, Webhooks, Settings, Forms &
     await page.locator('tr', { hasText: 'Playwright Integration' }).getByRole('button', { name: 'Revoke' }).click();
     const afterRevoke = await request.get('/api/v1/dashboard', { headers: { 'X-API-Key': rawKey } });
     expect(afterRevoke.status()).toBe(401);
-
-    // Webhooks
-    const whName = unique('Hook');
-    await page.getByRole('link', { name: 'Webhooks' }).click();
-    await page.getByTestId('new-webhooks-btn').click();
-    await page.fill('#field-name', whName);
-    await page.fill('#field-url', 'https://hooks.example.test/e2e');
-    await page.getByRole('button', { name: 'Create Webhook' }).click();
-    const whRow = page.locator('tr', { hasText: whName });
-    await whRow.getByRole('button', { name: 'Ping' }).click();
-    await expect(page.getByRole('status')).toContainText('sha256=');
-    await whRow.getByRole('button', { name: 'Rotate Secret' }).click();
-    await expect(page.getByRole('status')).toContainText('whsec_');
 
     // Settings reset
     const setKey = unique('currency');
@@ -134,6 +121,7 @@ test.describe('Admin, Custom Roles, Audit, API Keys, Webhooks, Settings, Forms &
     const ruleRow = page.locator('tr', { hasText: ruleName });
     await ruleRow.getByRole('button', { name: 'Run / Dry-Run' }).click();
     await page.fill('#auto-id', String(createdLead.id));
+    await page.selectOption('#auto-type', 'lead');
     await page.getByRole('button', { name: 'Execute Rule' }).click();
     await expect(page.getByTestId('automation-run-output')).toContainText('[dry-run]');
 

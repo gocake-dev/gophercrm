@@ -136,3 +136,22 @@ const CompleteFormDemo: React.FC = () => {
 export const CompleteForm: Story = {
   render: () => <CompleteFormDemo />,
 };
+
+export const WithHelp: Story = {
+  args: {
+    id: 'ff-help',
+    label: 'Allowed origins',
+    value: 'https://example.com',
+    help: 'Comma-separated. Leave empty to accept submissions from any site.',
+  },
+};
+
+export const WithError: Story = {
+  args: {
+    id: 'ff-error',
+    label: 'Email',
+    type: 'email',
+    value: 'not-an-email',
+    error: 'Enter a valid email address',
+  },
+};

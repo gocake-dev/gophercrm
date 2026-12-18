@@ -83,6 +83,14 @@ input, select, textarea {
 input[type="checkbox"] { width: auto; }
 label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 4px; }
 .field { margin-bottom: 12px; }
+.field-help { margin-top: 4px; }
+.field-error { margin-top: 4px; color: var(--danger, #b91c1c); font-size: 13px; }
+.field.row > .field-help, .field.row > .field-error { flex-basis: 100%; margin-top: 0; }
+.checkbox-group { border: 0; padding: 0; margin-left: 0; margin-right: 0; min-width: 0; }
+.checkbox-group legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+.checkbox-group-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; }
+.checkbox-group-options label { margin-bottom: 0; font-weight: 400; flex-wrap: nowrap; }
+.honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
