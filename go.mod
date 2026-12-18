@@ -36,4 +36,4 @@ require (
 	modernc.org/sqlite v1.64.0 // indirect
 )
 
-replace github.com/gocake-dev/gocake => ../gocake/targets/gocake
+replace github.com/gocake-dev/gocake => ../gocake
