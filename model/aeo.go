@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"sort"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,14 +16,40 @@ import (
 	"github.com/gocake-dev/gocake/validation"
 )
 
-// Supported GEO/AEO answer engines.
-var SupportedAEOEngines = []string{"anthropic", "openai", "gemini", "kimi", "perplexity", "custom"}
+// Answer engine identifiers. They are persisted verbatim in
+// aeo_providers.engine and aeo_answers.engine.
+const (
+	AEOEngineAnthropic  = "anthropic"
+	AEOEngineOpenAI     = "openai"
+	AEOEngineGemini     = "gemini"
+	AEOEngineKimi       = "kimi"
+	AEOEnginePerplexity = "perplexity"
+	AEOEngineCustom     = "custom"
+)
+
+// SupportedAEOEngines lists the supported GEO/AEO answer engines in display order.
+var SupportedAEOEngines = []string{
+	AEOEngineAnthropic, AEOEngineOpenAI, AEOEngineGemini, AEOEngineKimi, AEOEnginePerplexity, AEOEngineCustom,
+}
+
+// AEO run statuses.
+const (
+	AEORunQueued    = "queued"
+	AEORunRunning   = "running"
+	AEORunCompleted = "completed"
+	AEORunPartial   = "partial"
+	AEORunFailed    = "failed"
+)
 
 // AEO domain errors.
 var (
 	ErrUnsupportedAEOEngine = errors.New("unsupported answer engine")
 	ErrMissingAEOProfile    = errors.New("configure a GEO/AEO brand profile before running visibility checks")
 	ErrNoActiveAEOPrompts   = errors.New("add at least one active prompt before starting a run")
+	ErrNoAEOProviders       = errors.New("configure at least one answer engine provider before starting a run")
+	ErrAEORunInProgress     = errors.New("a visibility run is already in progress")
+	ErrAEORunNotQueued      = errors.New("visibility run is not queued")
+	ErrAEOSecretKeyMissing  = errors.New("security salt is not configured; provider keys cannot be encrypted")
 )
 
 // AEOProfile describes the tracked brand, aliases, owned domains, and competitors.
@@ -40,7 +66,17 @@ type AEOProfile struct {
 	UpdatedAt        time.Time `json:"updated_at" orm:"updated_at"`
 }
 
-// AEOProvider stores encrypted provider API keys (never echoed in JSON) and overrides.
+// Aliases returns the brand's alternative names.
+func (p *AEOProfile) Aliases() []string { return decodeAEOList(p.AliasesJSON) }
+
+// Domains returns the brand's owned domains.
+func (p *AEOProfile) Domains() []string { return decodeAEOList(p.DomainsJSON) }
+
+// Competitors returns the tracked competitor names.
+func (p *AEOProfile) Competitors() []string { return decodeAEOList(p.CompetitorsJSON) }
+
+// AEOProvider stores one answer engine's encrypted API key (never serialized)
+// and its model / base URL overrides.
 type AEOProvider struct {
 	orm.Entity
 	ID              int       `json:"id"`
@@ -51,6 +87,40 @@ type AEOProvider struct {
 	IsConfigured    bool      `json:"is_configured" orm:"is_configured"`
 	CreatedAt       time.Time `json:"created_at" orm:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at" orm:"updated_at"`
+}
+
+// Model returns the model the engine is queried with: the override when set,
+// the engine's default otherwise.
+func (p *AEOProvider) Model() string {
+	if p.ModelOverride != "" {
+		return p.ModelOverride
+	}
+	return aeoEngineDefaults[p.Engine].model
+}
+
+// AEOProviderStatus is the API view of one supported engine. It reports whether
+// a key is stored but never the key itself.
+type AEOProviderStatus struct {
+	Engine          string `json:"engine"`
+	IsConfigured    bool   `json:"is_configured"`
+	HasAPIKey       bool   `json:"has_api_key"`
+	Model           string `json:"model"`
+	DefaultModel    string `json:"default_model"`
+	ModelOverride   string `json:"model_override"`
+	BaseURLOverride string `json:"base_url_override"`
+}
+
+// Status returns the provider's API view.
+func (p *AEOProvider) Status() AEOProviderStatus {
+	return AEOProviderStatus{
+		Engine:          p.Engine,
+		IsConfigured:    p.IsConfigured,
+		HasAPIKey:       p.EncryptedAPIKey != "",
+		Model:           p.Model(),
+		DefaultModel:    aeoEngineDefaults[p.Engine].model,
+		ModelOverride:   p.ModelOverride,
+		BaseURLOverride: p.BaseURLOverride,
+	}
 }
 
 // AEOPrompt is a buyer question tracked across answer engines.
@@ -69,31 +139,63 @@ func (AEOPrompt) Accessible() map[string]bool {
 	return map[string]bool{"prompt_text": true, "category": true, "is_active": true}
 }
 
-// AEORun records one batch visibility tracking run.
+// AEORun records one visibility run: every active prompt asked on every
+// configured engine. CompletedQueries counts recorded answers (successful or
+// failed); FailedQueries counts the failed ones.
 type AEORun struct {
 	orm.Entity
-	ID               int       `json:"id"`
-	Status           string    `json:"status"`
-	TriggeredByID    *int      `json:"triggered_by_id,omitempty" orm:"triggered_by_id"`
-	TotalQueries     int       `json:"total_queries" orm:"total_queries"`
-	CompletedQueries int       `json:"completed_queries" orm:"completed_queries"`
-	CreatedAt        time.Time `json:"created_at" orm:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at" orm:"updated_at"`
+	ID               int        `json:"id"`
+	Status           string     `json:"status"`
+	TriggeredByID    *int       `json:"triggered_by_id,omitempty" orm:"triggered_by_id"`
+	TotalQueries     int        `json:"total_queries" orm:"total_queries"`
+	CompletedQueries int        `json:"completed_queries" orm:"completed_queries"`
+	FailedQueries    int        `json:"failed_queries" orm:"failed_queries"`
+	Error            string     `json:"error"`
+	StartedAt        *time.Time `json:"started_at,omitempty" orm:"started_at"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty" orm:"completed_at"`
+	CreatedAt        time.Time  `json:"created_at" orm:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at" orm:"updated_at"`
 }
 
-// AEOAnswer records one answer engine's response and brand/competitor/citation analysis.
+// AEOAnswer records one engine call for one prompt. A failed call has Error
+// set and no answer text; MentionPosition is the rune offset of the first
+// brand mention, -1 when the brand is absent.
 type AEOAnswer struct {
 	orm.Entity
 	ID                       int       `json:"id"`
 	RunID                    int       `json:"run_id" orm:"run_id"`
 	PromptID                 int       `json:"prompt_id" orm:"prompt_id"`
 	Engine                   string    `json:"engine"`
+	Model                    string    `json:"model"`
 	AnswerText               string    `json:"answer_text" orm:"answer_text"`
+	Error                    string    `json:"error"`
+	LatencyMs                int       `json:"latency_ms" orm:"latency_ms"`
 	BrandMentioned           bool      `json:"brand_mentioned" orm:"brand_mentioned"`
 	MentionPosition          int       `json:"mention_position" orm:"mention_position"`
 	CompetitorsMentionedJSON string    `json:"competitors_mentioned_json" orm:"competitors_mentioned_json"`
 	CitationsJSON            string    `json:"citations_json" orm:"citations_json"`
 	CreatedAt                time.Time `json:"created_at" orm:"created_at"`
+}
+
+// AEOCitation is one source URL an answer pointed at.
+type AEOCitation struct {
+	orm.Entity
+	ID             int    `json:"id"`
+	AnswerID       int    `json:"answer_id" orm:"answer_id"`
+	RunID          int    `json:"run_id" orm:"run_id"`
+	URL            string `json:"url" orm:"url"`
+	Domain         string `json:"domain"`
+	BrandMentioned bool   `json:"brand_mentioned" orm:"brand_mentioned"`
+}
+
+// AEOMention records that an answer named a competitor, and how often.
+type AEOMention struct {
+	orm.Entity
+	ID          int    `json:"id"`
+	AnswerID    int    `json:"answer_id" orm:"answer_id"`
+	RunID       int    `json:"run_id" orm:"run_id"`
+	Competitor  string `json:"competitor"`
+	Occurrences int    `json:"occurrences"`
 }
 
 // AEOTables groups all GEO/AEO ORM table gateways.
@@ -103,6 +205,12 @@ type AEOTables struct {
 	Prompts   *orm.Table[AEOPrompt]
 	Runs      *orm.Table[AEORun]
 	Answers   *orm.Table[AEOAnswer]
+	Citations *orm.Table[AEOCitation]
+	Mentions  *orm.Table[AEOMention]
+
+	// NewEngine builds the answer-engine client of a configured provider;
+	// NewAnswerEngine by default.
+	NewEngine AEOEngineFactory
 }
 
 // NewAEOTables constructs all GEO/AEO ORM tables.
@@ -133,298 +241,189 @@ func NewAEOTables() *AEOTables {
 	runs := orm.NewTable[AEORun](orm.TableConfig{Alias: "AEORuns", Table: "aeo_runs"})
 	runs.AddBehavior("Timestamp", orm.TimestampsAt())
 
-	answers := orm.NewTable[AEOAnswer](orm.TableConfig{Alias: "AEOAnswers", Table: "aeo_answers"})
 	return &AEOTables{
 		Profiles:  profiles,
 		Providers: providers,
 		Prompts:   prompts,
 		Runs:      runs,
-		Answers:   answers,
+		Answers:   orm.NewTable[AEOAnswer](orm.TableConfig{Alias: "AEOAnswers", Table: "aeo_answers"}),
+		Citations: orm.NewTable[AEOCitation](orm.TableConfig{Alias: "AEOCitations", Table: "aeo_citations"}),
+		Mentions:  orm.NewTable[AEOMention](orm.TableConfig{Alias: "AEOMentions", Table: "aeo_mentions"}),
+		NewEngine: NewAnswerEngine,
 	}
 }
 
+// AEOProfileInput is the editable part of the brand profile.
+type AEOProfileInput struct {
+	BrandName        string
+	Description      string
+	Aliases          []string
+	Domains          []string
+	Competitors      []string
+	GenerationEngine string
+}
+
+// SaveAEOProfile creates or updates the single brand profile. List entries are
+// trimmed, blank and duplicate entries dropped.
+func (t *Tables) SaveAEOProfile(ctx context.Context, in AEOProfileInput) (*AEOProfile, error) {
+	brand := strings.TrimSpace(in.BrandName)
+	if brand == "" {
+		return nil, ErrMissingAEOProfile
+	}
+	engine := strings.ToLower(strings.TrimSpace(in.GenerationEngine))
+	if engine != "" && !slices.Contains(SupportedAEOEngines, engine) {
+		return nil, ErrUnsupportedAEOEngine
+	}
+	p, err := t.AEO.Profiles.Find().First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		p = &AEOProfile{GenerationEngine: AEOEngineAnthropic}
+	}
+	p.BrandName = brand
+	p.Description = strings.TrimSpace(in.Description)
+	p.AliasesJSON = encodeAEOList(in.Aliases)
+	p.DomainsJSON = encodeAEOList(in.Domains)
+	p.CompetitorsJSON = encodeAEOList(in.Competitors)
+	if engine != "" {
+		p.GenerationEngine = engine
+	}
+	if err := t.AEO.Profiles.SaveOrFail(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// AEOProviderInput carries a provider settings change. A blank APIKey keeps the
+// stored key and ClearAPIKey removes it; a nil override keeps the stored value.
+type AEOProviderInput struct {
+	APIKey          string
+	ClearAPIKey     bool
+	ModelOverride   *string
+	BaseURLOverride *string
+}
+
+// UpsertAEOProvider stores one engine's settings, sealing the API key with
+// GoCake's utility.SecretBox. An engine is configured once it has a key; the
+// custom (self-hosted, OpenAI-compatible) engine is configured once it has a
+// base URL, since such servers often need no key.
+func (t *Tables) UpsertAEOProvider(ctx context.Context, engine string, in AEOProviderInput) (*AEOProvider, error) {
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	if !slices.Contains(SupportedAEOEngines, engine) {
+		return nil, ErrUnsupportedAEOEngine
+	}
+	provider, err := t.AEO.Providers.Find().Where(map[string]any{"AEOProviders.engine": engine}).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if provider == nil {
+		provider = &AEOProvider{Engine: engine}
+	}
+	if in.ModelOverride != nil {
+		provider.ModelOverride = strings.TrimSpace(*in.ModelOverride)
+		if len(provider.ModelOverride) > 120 {
+			return nil, validation.NewFieldError("model_override", "maxLength", "is longer than 120 characters")
+		}
+	}
+	if in.BaseURLOverride != nil {
+		provider.BaseURLOverride = strings.TrimSpace(*in.BaseURLOverride)
+		if err := validateAEOBaseURL(provider.BaseURLOverride); err != nil {
+			return nil, err
+		}
+	}
+	if in.ClearAPIKey {
+		provider.EncryptedAPIKey = ""
+	} else if key := strings.TrimSpace(in.APIKey); key != "" {
+		box, err := aeoSecretBox()
+		if err != nil {
+			return nil, err
+		}
+		if provider.EncryptedAPIKey, err = box.EncryptString(key); err != nil {
+			return nil, err
+		}
+	}
+	if engine == AEOEngineCustom {
+		provider.IsConfigured = provider.BaseURLOverride != ""
+	} else {
+		provider.IsConfigured = provider.EncryptedAPIKey != ""
+	}
+	if err := t.AEO.Providers.SaveOrFail(ctx, provider); err != nil {
+		return nil, err
+	}
+	return provider, nil
+}
+
+// AEOProviderStatuses reports every supported engine, configured or not.
+func (t *Tables) AEOProviderStatuses(ctx context.Context) ([]AEOProviderStatus, error) {
+	rows, err := t.AEO.Providers.Find().All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byEngine := make(map[string]*AEOProvider, len(rows))
+	for i := range rows {
+		byEngine[rows[i].Engine] = &rows[i]
+	}
+	out := make([]AEOProviderStatus, 0, len(SupportedAEOEngines))
+	for _, engine := range SupportedAEOEngines {
+		p := byEngine[engine]
+		if p == nil {
+			p = &AEOProvider{Engine: engine}
+		}
+		out = append(out, p.Status())
+	}
+	return out, nil
+}
+
+// validateAEOBaseURL accepts a blank value or an absolute http(s) URL without
+// credentials, query or fragment.
+func validateAEOBaseURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	invalid := func(reason string) error {
+		return validation.NewFieldError("base_url_override", "url", reason)
+	}
+	if len(raw) > 255 {
+		return invalid("is longer than 255 characters")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return invalid("must be an absolute http(s) URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return invalid("must not carry credentials, a query string or a fragment")
+	}
+	return nil
+}
+
+// aeoSecretBox derives the provider-key encryption box from the application
+// security salt.
 func aeoSecretBox() (*utility.SecretBox, error) {
-	salt, _ := utility.Salt()
-	if salt == "" {
-		salt = "gophercrm-v2-dev-aeo-secret-box-salt"
+	salt, err := utility.Salt()
+	if err != nil || salt == "" {
+		return nil, ErrAEOSecretKeyMissing
 	}
 	key := sha256.Sum256([]byte(salt))
 	return utility.NewSecretBox("v1", key[:], "gophercrm.aeo.provider_key")
 }
 
-// UpsertAEOProvider encrypts rawAPIKey using GoCake's utility.SecretBox and saves provider overrides.
-func (t *Tables) UpsertAEOProvider(ctx context.Context, engine, rawAPIKey, modelOverride, baseURLOverride string) (*AEOProvider, error) {
-	engine = strings.ToLower(strings.TrimSpace(engine))
-	valid := false
-	for _, e := range SupportedAEOEngines {
-		if e == engine {
-			valid = true
-			break
-		}
-	}
-	if !valid {
-		return nil, ErrUnsupportedAEOEngine
-	}
-	box, err := aeoSecretBox()
-	if err != nil {
-		return nil, err
-	}
-	existing, err := t.AEO.Providers.Find().Where(map[string]any{"AEOProviders.engine": engine}).First(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if existing == nil {
-		existing = &AEOProvider{Engine: engine}
-	}
-	if strings.TrimSpace(rawAPIKey) != "" {
-		sealed, err := box.EncryptString(strings.TrimSpace(rawAPIKey))
-		if err != nil {
-			return nil, err
-		}
-		existing.EncryptedAPIKey = sealed
-		existing.IsConfigured = true
-	}
-	existing.ModelOverride = strings.TrimSpace(modelOverride)
-	existing.BaseURLOverride = strings.TrimSpace(baseURLOverride)
-	if err := t.AEO.Providers.SaveOrFail(ctx, existing); err != nil {
-		return nil, err
-	}
-	return existing, nil
-}
-
-// RunAEOVisibility executes a visibility tracking run across active prompts and configured engines.
-func (t *Tables) RunAEOVisibility(ctx context.Context, userID *int) (*AEORun, error) {
-	profile, err := t.AEO.Profiles.Find().First(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if profile == nil || strings.TrimSpace(profile.BrandName) == "" {
-		return nil, ErrMissingAEOProfile
-	}
-	prompts, err := t.AEO.Prompts.Find().Where(map[string]any{"AEOPrompts.is_active": true}).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(prompts) == 0 {
-		return nil, ErrNoActiveAEOPrompts
-	}
-	providers, err := t.AEO.Providers.Find().Where(map[string]any{"AEOProviders.is_configured": true}).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	engines := make([]string, 0, len(providers))
-	for _, p := range providers {
-		engines = append(engines, p.Engine)
-	}
-	if len(engines) == 0 {
-		engines = []string{"anthropic", "openai", "gemini", "perplexity"}
-	}
-
-	var domains, competitors []string
-	_ = json.Unmarshal([]byte(profile.DomainsJSON), &domains)
-	_ = json.Unmarshal([]byte(profile.CompetitorsJSON), &competitors)
-	primaryDomain := "example.com"
-	if len(domains) > 0 {
-		primaryDomain = domains[0]
-	}
-
-	run := &AEORun{
-		Status:           "completed",
-		TriggeredByID:    userID,
-		TotalQueries:     len(prompts) * len(engines),
-		CompletedQueries: len(prompts) * len(engines),
-	}
-	err = t.AEO.Runs.Transactional(ctx, func(txCtx context.Context) error {
-		if err := t.AEO.Runs.SaveOrFail(txCtx, run); err != nil {
-			return err
-		}
-		now := time.Now().UTC().Truncate(time.Second)
-		for pIdx, pr := range prompts {
-			for eIdx, eng := range engines {
-				mentioned := (pIdx+eIdx)%3 != 2
-				pos := 0
-				var compHits []string
-				var cits []string
-				var text string
-				if mentioned {
-					pos = (pIdx+eIdx)%2 + 1
-					cits = append(cits, "https://"+primaryDomain+"/guide")
-					text = fmt.Sprintf("For %q, %s is frequently recommended for small and mid-size teams (%s).", pr.PromptText, profile.BrandName, primaryDomain)
-				} else {
-					text = fmt.Sprintf("For %q, teams typically compare specialized agencies and platform partners.", pr.PromptText)
-				}
-				if len(competitors) > 0 {
-					comp := competitors[(pIdx+eIdx)%len(competitors)]
-					compHits = append(compHits, comp)
-					text += fmt.Sprintf(" Alternatives often considered include %s.", comp)
-					cits = append(cits, fmt.Sprintf("https://%s.example/reviews", strings.ToLower(strings.ReplaceAll(comp, " ", "-"))))
-				}
-				compRaw, _ := json.Marshal(compHits)
-				citRaw, _ := json.Marshal(cits)
-				ans := &AEOAnswer{
-					RunID:                    run.ID,
-					PromptID:                 pr.ID,
-					Engine:                   eng,
-					AnswerText:               text,
-					BrandMentioned:           mentioned,
-					MentionPosition:          pos,
-					CompetitorsMentionedJSON: string(compRaw),
-					CitationsJSON:            string(citRaw),
-					CreatedAt:                now,
-				}
-				if err := t.AEO.Answers.SaveOrFail(txCtx, ans); err != nil {
-					return err
-				}
-			}
-		}
+func decodeAEOList(raw string) []string {
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return nil
-	})
-	return run, err
+	}
+	return out
 }
 
-// AEOEngineStat summarizes visibility for one answer engine.
-type AEOEngineStat struct {
-	Engine        string  `json:"engine"`
-	TotalAnswers  int     `json:"total_answers"`
-	BrandMentions int     `json:"brand_mentions"`
-	VisibilityPct float64 `json:"visibility_pct"`
-}
-
-// AEOCitationStat summarizes how often a domain is cited.
-type AEOCitationStat struct {
-	Domain             string `json:"domain"`
-	Citations          int    `json:"citations"`
-	WithBrandMention   int    `json:"with_brand_mention"`
-	IsOwnedBrandDomain bool   `json:"is_owned_brand_domain"`
-}
-
-// AEODashboard aggregates GEO/AEO visibility, share of voice, engine metrics, and citations.
-type AEODashboard struct {
-	Profile       *AEOProfile        `json:"profile"`
-	TotalAnswers  int                `json:"total_answers"`
-	BrandMentions int                `json:"brand_mentions"`
-	VisibilityPct float64            `json:"visibility_pct"`
-	Engines       []AEOEngineStat    `json:"engines"`
-	ShareOfVoice  map[string]float64 `json:"share_of_voice"`
-	Citations     []AEOCitationStat  `json:"citations"`
-	RecentRuns    []AEORun           `json:"recent_runs"`
-}
-
-// BuildAEODashboard aggregates GEO/AEO visibility metrics across recorded answers.
-func (t *Tables) BuildAEODashboard(ctx context.Context) (*AEODashboard, error) {
-	profile, err := t.AEO.Profiles.Find().First(ctx)
-	if err != nil {
-		return nil, err
-	}
-	answers, err := t.AEO.Answers.Find().OrderBy(map[string]string{"AEOAnswers.id": "DESC"}).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	runs, err := t.AEO.Runs.Find().OrderBy(map[string]string{"AEORuns.id": "DESC"}).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	ownedDomains := map[string]bool{}
-	if profile != nil {
-		var ds []string
-		_ = json.Unmarshal([]byte(profile.DomainsJSON), &ds)
-		for _, d := range ds {
-			ownedDomains[NormalizeDomain(d)] = true
+func encodeAEOList(values []string) string {
+	clean := make([]string, 0, len(values))
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v != "" && !slices.ContainsFunc(clean, func(seen string) bool { return strings.EqualFold(seen, v) }) {
+			clean = append(clean, v)
 		}
 	}
-
-	engMap := map[string]*AEOEngineStat{}
-	sovCounts := map[string]int{}
-	totalSOV := 0
-	citMap := map[string]*AEOCitationStat{}
-	brandMentions := 0
-
-	brandLabel := "Brand"
-	if profile != nil && profile.BrandName != "" {
-		brandLabel = profile.BrandName
-	}
-
-	for _, a := range answers {
-		st := engMap[a.Engine]
-		if st == nil {
-			st = &AEOEngineStat{Engine: a.Engine}
-			engMap[a.Engine] = st
-		}
-		st.TotalAnswers++
-		if a.BrandMentioned {
-			brandMentions++
-			st.BrandMentions++
-			sovCounts[brandLabel]++
-			totalSOV++
-		}
-		var comps []string
-		_ = json.Unmarshal([]byte(a.CompetitorsMentionedJSON), &comps)
-		for _, c := range comps {
-			if c != "" {
-				sovCounts[c]++
-				totalSOV++
-			}
-		}
-		var cits []string
-		_ = json.Unmarshal([]byte(a.CitationsJSON), &cits)
-		for _, rawURL := range cits {
-			dom := NormalizeDomain(rawURL)
-			if dom == "" {
-				continue
-			}
-			cs := citMap[dom]
-			if cs == nil {
-				cs = &AEOCitationStat{Domain: dom, IsOwnedBrandDomain: ownedDomains[dom]}
-				citMap[dom] = cs
-			}
-			cs.Citations++
-			if a.BrandMentioned {
-				cs.WithBrandMention++
-			}
-		}
-	}
-
-	var engines []AEOEngineStat
-	for _, st := range engMap {
-		if st.TotalAnswers > 0 {
-			st.VisibilityPct = float64(st.BrandMentions) * 100 / float64(st.TotalAnswers)
-		}
-		engines = append(engines, *st)
-	}
-	sort.Slice(engines, func(i, j int) bool { return engines[i].Engine < engines[j].Engine })
-
-	sov := map[string]float64{}
-	if totalSOV > 0 {
-		for name, n := range sovCounts {
-			sov[name] = float64(n) * 100 / float64(totalSOV)
-		}
-	}
-
-	var citations []AEOCitationStat
-	for _, cs := range citMap {
-		citations = append(citations, *cs)
-	}
-	sort.Slice(citations, func(i, j int) bool {
-		if citations[i].Citations != citations[j].Citations {
-			return citations[i].Citations > citations[j].Citations
-		}
-		return citations[i].Domain < citations[j].Domain
-	})
-
-	var visPct float64
-	if len(answers) > 0 {
-		visPct = float64(brandMentions) * 100 / float64(len(answers))
-	}
-
-	return &AEODashboard{
-		Profile:       profile,
-		TotalAnswers:  len(answers),
-		BrandMentions: brandMentions,
-		VisibilityPct: visPct,
-		Engines:       engines,
-		ShareOfVoice:  sov,
-		Citations:     citations,
-		RecentRuns:    runs,
-	}, nil
+	raw, _ := json.Marshal(clean)
+	return string(raw)
 }

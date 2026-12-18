@@ -17,6 +17,7 @@ func TestWebFormsAndAutomationsEndToEnd(t *testing.T) {
 		"target_type":        "lead",
 		"double_opt_in":      true,
 		"min_submit_seconds": 3,
+		"fields_json":        `[{"name":"first_name","label":"First name","type":"text","required":true},{"name":"email","label":"Email","type":"email","required":true},{"name":"company","label":"Company","type":"text"}]`,
 	}, admin.AccessToken)
 	if code != http.StatusCreated {
 		t.Fatalf("create form = %d (%s)", code, body)
@@ -76,18 +77,18 @@ func TestWebFormsAndAutomationsEndToEnd(t *testing.T) {
 	}
 
 	// Confirm double opt-in -> creates Lead!
-	code, body = callAPI(t, h, http.MethodGet, "/api/v1/public/forms/confirm/"+token, nil, "")
+	code, body = callAPI(t, h, http.MethodPost, "/api/v1/public/forms/confirm/"+token, nil, "")
 	if code != http.StatusOK {
 		t.Fatalf("confirm form = %d (%s)", code, body)
 	}
-	var confResp struct {
-		Confirmed bool `json:"confirmed"`
-		LeadID    int  `json:"lead_id"`
+	if string(body) != `{"confirmed":true}` {
+		t.Fatalf("confirm response = %s", body)
 	}
-	mustDecode(t, body, &confResp)
-	if !confResp.Confirmed || confResp.LeadID <= 0 {
-		t.Fatalf("confirm response = %+v", confResp)
+	lead, err := a.Tables().Leads.Find().Where(map[string]any{"Leads.email": "grace@hopper.test"}).FirstOrFail(t.Context())
+	if err != nil {
+		t.Fatalf("confirmed lead: %v", err)
 	}
+	confResp := struct{ LeadID int }{lead.ID}
 
 	// 4. Automation rule: dry-run creates 0 tasks/notifications; live run creates task + notification!
 	stepsJSON := `[{"type":"create_task","title":"Call new web lead","user_id":` + itoa(admin.User.ID) + `},{"type":"notify_user","title":"New web lead","body":"Grace signed up","user_id":` + itoa(admin.User.ID) + `}]`

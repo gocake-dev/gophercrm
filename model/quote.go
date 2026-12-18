@@ -273,7 +273,9 @@ func (t *Tables) TransitionQuote(ctx context.Context, quoteID int, ownerScopeID 
 		if !validQuoteTransition(q.Status, nextStatus) {
 			return ErrInvalidQuoteTransition
 		}
-		q.Status = nextStatus
+		if err := orm.SetColumnValue(q, "status", nextStatus); err != nil {
+			return err
+		}
 		if err := t.Quotes.SaveOrFail(txCtx, q, orm.WithOption(quoteTransitionOption, true)); err != nil {
 			return err
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/orm"
 	"github.com/gocake-dev/gocake/scaffold"
+	"github.com/gocake-dev/gocake/validation"
 
 	"gophercrm-v2/model"
 )
@@ -55,7 +56,9 @@ func NewTicketsController(t *model.Tables, policy *authorization.RolePermissionP
 	// Override index scoping for customer-role portal users so they see only their own customer's tickets.
 	baseScope := s.ScopeQuery
 	s.ScopeQuery = func(ctx context.Context, ctrl controller.Controller, q *orm.Query[model.Ticket]) (*orm.Query[model.Ticket], error) {
-		if rh, ok := ctrl.(interface{ Request() *cakehttp.ServerRequest }); ok {
+		if rh, ok := ctrl.(interface {
+			Request() *cakehttp.ServerRequest
+		}); ok {
 			if u, ok := authentication.IdentityEntity[model.User](rh.Request()); ok && u.Role == model.RoleCustomer {
 				cust, err := t.Customers.Find().Where(map[string]any{"Customers.email": u.Email}).First(ctx)
 				if err != nil {
@@ -76,7 +79,9 @@ func NewTicketsController(t *model.Tables, policy *authorization.RolePermissionP
 			return err
 		}
 		if action == "add" {
-			if rh, ok := ctrl.(interface{ Request() *cakehttp.ServerRequest }); ok {
+			if rh, ok := ctrl.(interface {
+				Request() *cakehttp.ServerRequest
+			}); ok {
 				if u, ok := authentication.IdentityEntity[model.User](rh.Request()); ok {
 					data["created_by_id"] = u.ID
 				}
@@ -136,7 +141,7 @@ func (c *TicketsController) Comments(ctx context.Context, id int) error {
 		return err
 	}
 	if comment.HasErrors() {
-		return &model.CustomerValidationError{Errors: comment.Errors()}
+		return validation.NewFailedError(comment.Errors())
 	}
 	if err := c.tables.Tickets.Comments.SaveOrFail(ctx, comment); err != nil {
 		return err

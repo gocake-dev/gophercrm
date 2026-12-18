@@ -3,12 +3,14 @@ package model
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/gocake-dev/gocake/authentication"
 	"github.com/gocake-dev/gocake/authorization"
 	"github.com/gocake-dev/gocake/database"
 	"github.com/gocake-dev/gocake/orm"
+	"github.com/gocake-dev/gocake/validation"
 )
 
 // GopherCRM auth domain errors (HTTP-agnostic; translated centrally in Application.Handle).
@@ -126,8 +128,14 @@ func NewRBACPolicy(tables *Tables) *authorization.RolePermissionPolicy {
 // and recording a role audit log entry.
 func (s *AuthService) AdminUpdateUserRole(ctx context.Context, actorID, targetUserID int, newRole string) (*User, error) {
 	newRole = strings.ToLower(strings.TrimSpace(newRole))
-	if newRole == "" {
-		return nil, errors.New("role is required")
+	if !slices.Contains(ValidRoles, any(newRole)) {
+		custom, err := s.tables.CustomRoles.Find().Where(map[string]any{"CustomRoles.name": newRole}).Count(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if custom == 0 {
+			return nil, validation.NewFieldError("role", "inList", "role must be admin, sales, support, customer or a custom role")
+		}
 	}
 	var updated *User
 	err := s.tables.Users.Transactional(ctx, func(txCtx context.Context) error {
@@ -227,7 +235,7 @@ func (s *AuthService) Register(ctx context.Context, email, name, password string
 			return err
 		}
 		if u.HasErrors() {
-			return &CustomerValidationError{Errors: u.Errors()}
+			return validation.NewFailedError(u.Errors())
 		}
 		u.PasswordHash = hash
 		u.Role = role

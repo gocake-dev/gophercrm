@@ -24,11 +24,14 @@ type Tables struct {
 	WebForms      *WebFormsTable
 	Automations   *AutomationsTable
 	AEO           *AEOTables
+
+	// Outbound configures webhook egress and mail; the application sets it.
+	Outbound Outbound
 }
 
 // NewTables constructs and wires all ORM tables.
 func NewTables() *Tables {
-	return &Tables{
+	t := &Tables{
 		Users:         NewUsersTable(),
 		Leads:         NewLeadsTable(),
 		Customers:     NewCustomersTable(),
@@ -48,4 +51,6 @@ func NewTables() *Tables {
 		Automations:   NewAutomationsTable(),
 		AEO:           NewAEOTables(),
 	}
+	t.wireDomainEvents()
+	return t
 }

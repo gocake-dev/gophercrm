@@ -20,15 +20,6 @@ var (
 	ErrCustomerConflict      = errors.New("customer conflict")
 )
 
-// CustomerValidationError wraps customer field validation errors encountered during conversion.
-type CustomerValidationError struct {
-	Errors validation.Errors
-}
-
-func (e *CustomerValidationError) Error() string {
-	return "customer validation failed during lead conversion"
-}
-
 // LeadConversion is the typed result of a completed Lead -> Customer conversion.
 type LeadConversion struct {
 	Lead     *Lead     `json:"lead"`
@@ -71,7 +62,7 @@ func (t *Tables) ConvertLead(ctx context.Context, id int, ownerScopeID *int) (*L
 			return err
 		}
 		if customer.HasErrors() {
-			return &CustomerValidationError{Errors: customer.Errors()}
+			return validation.NewFailedError(customer.Errors())
 		}
 		customer.AssignedToID = lead.OwnerID
 		sourceLeadID := lead.ID
@@ -87,14 +78,16 @@ func (t *Tables) ConvertLead(ctx context.Context, id int, ownerScopeID *int) (*L
 					return ErrCustomerEmailConflict
 				}
 				if errs := failed.ValidationErrors(); len(errs) > 0 {
-					return &CustomerValidationError{Errors: errs}
+					return validation.NewFailedError(errs)
 				}
 			}
 			return err
 		}
 
 		now := time.Now().UTC().Truncate(time.Second)
-		lead.Status = LeadStatusConverted
+		if err := orm.SetColumnValue(lead, "status", LeadStatusConverted); err != nil {
+			return err
+		}
 		lead.ConvertedAt = &now
 		if err := t.Leads.SaveOrFail(txCtx, lead, orm.WithOption(conversionSaveOption, true)); err != nil {
 			return err

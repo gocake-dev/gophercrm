@@ -45,7 +45,11 @@ func (c *AutomationsController) Execute(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	run, err := c.tables.ExecuteAutomationRule(ctx, id, in.EntityType, in.EntityID, in.DryRun)
+	rule, err := c.LoadAuthorized(ctx, c, "edit", id)
+	if err != nil {
+		return err
+	}
+	run, err := c.tables.ExecuteAutomationRule(ctx, rule.ID, in.EntityType, in.EntityID, in.DryRun)
 	if err != nil {
 		return err
 	}
@@ -54,12 +58,17 @@ func (c *AutomationsController) Execute(ctx context.Context, id int) error {
 
 // Runs handles GET /api/v1/automations/{id}/runs.
 func (c *AutomationsController) Runs(ctx context.Context, id int) error {
+	rule, err := c.LoadAuthorized(ctx, c, "view", id)
+	if err != nil {
+		return err
+	}
 	rows, err := c.tables.Automations.Runs.Find().
-		Where(map[string]any{"AutomationRuns.rule_id": id}).
+		Where(map[string]any{"AutomationRuns.rule_id": rule.ID}).
 		OrderBy(map[string]string{"AutomationRuns.id": "DESC"}).
+		Limit(subresourceLimit).
 		All(ctx)
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{"rule_id": id, "runs": rows})
+	return c.RespondJSON(http.StatusOK, map[string]any{"rule_id": rule.ID, "runs": rows})
 }

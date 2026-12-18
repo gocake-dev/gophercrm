@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gocake-dev/gocake/event"
@@ -43,7 +46,40 @@ type WebhookDelivery struct {
 	Signature   string    `json:"signature"`
 	Status      string    `json:"status"`
 	StatusCode  int       `json:"status_code" orm:"status_code"`
+	Attempts    int       `json:"attempts"`
+	LastError   string    `json:"last_error" orm:"last_error"`
 	CreatedAt   time.Time `json:"created_at" orm:"created_at"`
+}
+
+// Subscribes reports whether w wants deliveries of eventName.
+func (w *Webhook) Subscribes(eventName string) bool {
+	var events []string
+	if json.Unmarshal([]byte(w.EventsJSON), &events) != nil {
+		return false
+	}
+	return slices.Contains(events, "*") || slices.Contains(events, eventName)
+}
+
+// validWebhookURL accepts an absolute http or https URL.
+func validWebhookURL(v any, _ *validation.Context) (bool, string) {
+	s, _ := v.(string)
+	u, err := url.Parse(strings.TrimSpace(s))
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "", ""
+}
+
+// validWebhookEvents accepts a JSON array of "*" and known domain events.
+func validWebhookEvents(v any, _ *validation.Context) (bool, string) {
+	s, _ := v.(string)
+	var events []string
+	if json.Unmarshal([]byte(s), &events) != nil || len(events) == 0 {
+		return false, ""
+	}
+	for _, e := range events {
+		if e != "*" && !slices.Contains(DomainEvents, e) {
+			return false, ""
+		}
+	}
+	return true, ""
 }
 
 // WebhooksTable is the ORM gateway to webhooks and webhook_deliveries.
@@ -84,7 +120,9 @@ func NewWebhooksTable() *WebhooksTable {
 		MaxLength("name", 120).
 		RequirePresence("url", validation.On(validation.OnCreate)).
 		NotEmptyString("url", validation.Message("url is required")).
-		MaxLength("url", 500))
+		MaxLength("url", 500).
+		Add("url", "httpURL", validation.Rule{Func: validWebhookURL, Message: "url must be an absolute http or https URL"}).
+		Add("events_json", "knownEvents", validation.Rule{Func: validWebhookEvents, Message: "events_json must be a JSON array of \"*\" or known event names"}))
 	t.AddBehavior("Timestamp", orm.TimestampsAt())
 	return t
 }
@@ -114,30 +152,4 @@ func (t *Tables) RotateWebhookSecret(ctx context.Context, webhookID int) (string
 		return nil
 	})
 	return newSecret, err
-}
-
-// RecordWebhookPing signs and records a synthetic ping delivery for testing/inspection.
-func (t *Tables) RecordWebhookPing(ctx context.Context, webhookID int) (*WebhookDelivery, error) {
-	w, err := t.Webhooks.Get(ctx, webhookID)
-	if err != nil {
-		return nil, err
-	}
-	payload, _ := json.Marshal(map[string]any{
-		"event":      "webhook.ping",
-		"webhook_id": w.ID,
-		"timestamp":  time.Now().UTC().Format(time.RFC3339),
-	})
-	d := &WebhookDelivery{
-		WebhookID:   w.ID,
-		Event:       "webhook.ping",
-		PayloadJSON: string(payload),
-		Signature:   SignWebhookPayload(w.Secret, payload),
-		Status:      "delivered",
-		StatusCode:  200,
-		CreatedAt:   time.Now().UTC().Truncate(time.Second),
-	}
-	if err := t.Webhooks.Deliveries.SaveOrFail(ctx, d); err != nil {
-		return nil, err
-	}
-	return d, nil
 }

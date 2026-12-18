@@ -45,7 +45,9 @@ func NewTasksController(t *model.Tables, policy *authorization.RolePermissionPol
 		if err != nil {
 			return nil, err
 		}
-		if rh, ok := ctrl.(interface{ Request() *cakehttp.ServerRequest }); ok {
+		if rh, ok := ctrl.(interface {
+			Request() *cakehttp.ServerRequest
+		}); ok {
 			if raw := rh.Request().Query().Get("label_id"); raw != "" {
 				lid, err := strconv.Atoi(raw)
 				if err != nil || lid <= 0 {

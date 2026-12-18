@@ -7,7 +7,7 @@ import (
 )
 
 func TestAdminIntegrationsAndDashboardEndToEnd(t *testing.T) {
-	_, h := newTestApp(t)
+	a, h := newTestApp(t)
 	admin := registerUser(t, h, "admin@ops.test", "Admin", "Secret!123")
 	staff := registerUser(t, h, "analyst@ops.test", "Analyst", "Secret!123")
 
@@ -29,6 +29,11 @@ func TestAdminIntegrationsAndDashboardEndToEnd(t *testing.T) {
 	}
 	if code, body := callAPI(t, h, http.MethodPatch, "/api/v1/users/"+itoa(staff.User.ID)+"/role", map[string]any{"role": "auditor"}, admin.AccessToken); code != http.StatusOK {
 		t.Fatalf("assign custom role = %d (%s)", code, body)
+	}
+	for _, role := range []string{"", "superuser"} {
+		if code, body := callAPI(t, h, http.MethodPatch, "/api/v1/users/"+itoa(staff.User.ID)+"/role", map[string]any{"role": role}, admin.AccessToken); code != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"role"`) {
+			t.Fatalf("assign unknown role %q = %d (%s)", role, code, body)
+		}
 	}
 
 	// Admin creates a lead -> staff with custom "auditor" role can read all leads, cannot add (403).
@@ -86,9 +91,11 @@ func TestAdminIntegrationsAndDashboardEndToEnd(t *testing.T) {
 	}
 
 	// 5. Webhooks: create, ping (signed HMAC), rotate secret, list deliveries.
+	recv := newHookReceiver(t)
+	useLoopbackOutbound(t, a, recv.Server)
 	code, body = callAPI(t, h, http.MethodPost, "/api/v1/webhooks", map[string]any{
 		"name": "Zapier",
-		"url":  "https://hooks.example.test/crm",
+		"url":  recv.URL,
 	}, admin.AccessToken)
 	if code != http.StatusCreated {
 		t.Fatalf("create webhook = %d (%s)", code, body)
@@ -98,7 +105,7 @@ func TestAdminIntegrationsAndDashboardEndToEnd(t *testing.T) {
 	}
 	mustDecode(t, body, &whResp)
 	code, body = callAPI(t, h, http.MethodPost, "/api/v1/webhooks/"+itoa(whResp.Webhook.ID)+"/ping", nil, admin.AccessToken)
-	if code != http.StatusOK || !strings.Contains(string(body), "sha256=") {
+	if code != http.StatusOK || !strings.Contains(string(body), "sha256=") || !strings.Contains(string(body), `"status":"delivered"`) || len(recv.received()) != 1 {
 		t.Fatalf("webhook ping = %d (%s)", code, body)
 	}
 	code, body = callAPI(t, h, http.MethodPost, "/api/v1/webhooks/"+itoa(whResp.Webhook.ID)+"/rotate-secret", nil, admin.AccessToken)

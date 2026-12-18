@@ -9,17 +9,24 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gocake-dev/gocake/authentication"
 	"github.com/gocake-dev/gocake/cakeerror"
 	"github.com/gocake-dev/gocake/cakehttp"
+	"github.com/gocake-dev/gocake/cakehttp/client"
 	"github.com/gocake-dev/gocake/command"
 	"github.com/gocake-dev/gocake/console"
 	"github.com/gocake-dev/gocake/controller"
+	"github.com/gocake-dev/gocake/database"
 	"github.com/gocake-dev/gocake/datasource"
+	"github.com/gocake-dev/gocake/jobs"
+	"github.com/gocake-dev/gocake/mailer"
 	"github.com/gocake-dev/gocake/routing"
 	"github.com/gocake-dev/gocake/utility"
 
@@ -181,12 +188,111 @@ func (a *Application) Bootstrap(_ context.Context) error {
 	if err != nil {
 		return fmt.Errorf("DATABASE_URL: %w", err)
 	}
+	if a.tables.Outbound, err = outboundFromEnv(); err != nil {
+		return err
+	}
 	return datasource.SetConfig("default", cfg)
 }
 
-// Console registers GoCake's default CLI commands (migrations, routes, inspect, server, deploy).
+// Console registers GoCake's default CLI commands (migrations, routes,
+// inspect, server, deploy) and, once the database is configured, the
+// background job commands (jobs work, jobs status, jobs retry-dead).
 func (a *Application) Console(commands *console.CommandCollection) *console.CommandCollection {
-	return command.AddDefaultCommands(commands, a, a.routes, appmigrations.Source())
+	commands = command.AddDefaultCommands(commands, a, a.routes, appmigrations.Source())
+	conn, err := a.tables.Users.Connection()
+	if err != nil {
+		return commands
+	}
+	sched, err := a.scheduler(conn)
+	if err != nil {
+		return commands
+	}
+	return command.AddJobsCommands(commands, conn, a.tables.JobRegistry(), sched)
+}
+
+// RunBackground runs the job worker and the daily scheduler beside the HTTP
+// server of `cake server` (command.BackgroundRunner). BACKGROUND_JOBS=off
+// leaves them to a separate `cake jobs work` process.
+func (a *Application) RunBackground(ctx context.Context) error {
+	if strings.EqualFold(os.Getenv("BACKGROUND_JOBS"), "off") {
+		return nil
+	}
+	conn, err := a.tables.Users.Connection()
+	if err != nil {
+		return err
+	}
+	sched, err := a.scheduler(conn)
+	if err != nil {
+		return err
+	}
+	return jobs.RunEmbedded(ctx, conn, a.tables.JobRegistry(), sched, jobs.WithPollInterval(time.Second))
+}
+
+// scheduler returns the cron scheduler: the daily automation rules.
+func (a *Application) scheduler(conn *database.Connection) (*jobs.Scheduler, error) {
+	sched := jobs.NewScheduler(conn, jobs.NewQueue(conn))
+	err := sched.Schedule("automations-daily", "@daily", model.JobAutomationDaily, struct{}{})
+	return sched, err
+}
+
+// outboundFromEnv reads how the application reaches the outside world:
+// OUTBOUND_ALLOWED_CIDRS and OUTBOUND_ALLOWED_PORTS widen the SSRF guard of
+// webhook deliveries (which by default refuses private addresses and ports
+// other than 80 and 443), MAIL_URL names the mail transport (a DSN such as
+// smtp://user:pass@host:587; emails are only logged without it), MAIL_FROM
+// the sender, and PUBLIC_BASE_URL the origin of the UI used in email links.
+func outboundFromEnv() (model.Outbound, error) {
+	out := model.Outbound{
+		Egress:        client.DefaultEgressPolicy(),
+		Mail:          mailer.NewDebugTransport(),
+		MailFrom:      envOr("MAIL_FROM", "noreply@gophercrm.local"),
+		PublicBaseURL: envOr("PUBLIC_BASE_URL", "http://localhost:5173"),
+	}
+	for _, raw := range splitList(os.Getenv("OUTBOUND_ALLOWED_CIDRS")) {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return out, fmt.Errorf("OUTBOUND_ALLOWED_CIDRS: %w", err)
+		}
+		out.Egress.AllowedCIDRs = append(out.Egress.AllowedCIDRs, prefix)
+	}
+	for _, raw := range splitList(os.Getenv("OUTBOUND_ALLOWED_PORTS")) {
+		port, err := strconv.Atoi(raw)
+		if err != nil {
+			return out, fmt.Errorf("OUTBOUND_ALLOWED_PORTS: %w", err)
+		}
+		out.Egress.AllowedPorts = append(out.Egress.AllowedPorts, port)
+	}
+	if dsn := os.Getenv("MAIL_URL"); dsn != "" {
+		// A store of the application's own: Bootstrap may run again.
+		store := mailer.NewTransportFactoryStore()
+		if err := store.SetConfig("default", dsn); err != nil {
+			return out, fmt.Errorf("MAIL_URL: %w", err)
+		}
+		transport, err := store.Get("default")
+		if err != nil {
+			return out, fmt.Errorf("MAIL_URL: %w", err)
+		}
+		out.Mail = transport
+	}
+	return out, nil
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// splitList splits a comma-separated value, dropping empty items.
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // Middleware configures GopherCRM 2.0's native headless JSON API stack including
@@ -226,11 +332,12 @@ func (a *Application) Handle(req *cakehttp.ServerRequest) (*cakehttp.Response, e
 }
 
 func mapDomainError(err error) error {
-	var valErr *model.CustomerValidationError
 	switch {
 	case errors.Is(err, model.ErrInvalidLeadID), errors.Is(err, model.ErrLeadMissingEmail), errors.Is(err, model.ErrWeakPassword),
 		errors.Is(err, model.ErrInvalidQuoteLine), errors.Is(err, model.ErrInvalidQuoteTransition),
-		errors.Is(err, model.ErrUnsupportedAEOEngine), errors.Is(err, model.ErrMissingAEOProfile), errors.Is(err, model.ErrNoActiveAEOPrompts):
+		errors.Is(err, model.ErrInvalidAutomationEntity),
+		errors.Is(err, model.ErrUnsupportedAEOEngine), errors.Is(err, model.ErrMissingAEOProfile), errors.Is(err, model.ErrNoActiveAEOPrompts),
+		errors.Is(err, model.ErrNoAEOProviders):
 		return cakehttp.NewBadRequestError(err.Error())
 	case errors.Is(err, authentication.ErrInvalidCredentials), errors.Is(err, authentication.ErrInvalidRefreshToken):
 		return cakehttp.NewHTTPError(http.StatusUnauthorized, err.Error())
@@ -238,24 +345,17 @@ func mapDomainError(err error) error {
 		return cakehttp.NewForbiddenError(err.Error())
 	case errors.Is(err, model.ErrLeadAlreadyConverted), errors.Is(err, model.ErrCustomerEmailConflict),
 		errors.Is(err, model.ErrCustomerConflict), errors.Is(err, model.ErrEmailAlreadyRegistered),
-		errors.Is(err, model.ErrQuoteNotDraft), errors.Is(err, model.ErrLastActiveAdmin):
+		errors.Is(err, model.ErrQuoteNotDraft), errors.Is(err, model.ErrLastActiveAdmin),
+		errors.Is(err, model.ErrAEORunInProgress), errors.Is(err, model.ErrAEORunNotQueued):
 		return cakehttp.NewHTTPError(http.StatusConflict, err.Error())
-	case errors.As(err, &valErr):
-		return cakehttp.NewHTTPError(http.StatusUnprocessableEntity, valErr.Error())
 	default:
 		return err
 	}
 }
 
 func parseAllowedOrigins(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return []string{"http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "http://127.0.0.1:5173"}
+	if origins := splitList(raw); len(origins) > 0 {
+		return origins
 	}
-	var out []string
-	for _, part := range strings.Split(raw, ",") {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return []string{"http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "http://127.0.0.1:5173"}
 }

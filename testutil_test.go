@@ -3,16 +3,23 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/gocake-dev/gocake/cakehttp"
 	"github.com/gocake-dev/gocake/console"
 	"github.com/gocake-dev/gocake/console/consoletest"
 	"github.com/gocake-dev/gocake/datasource"
+	"github.com/gocake-dev/gocake/jobs"
+	"github.com/gocake-dev/gocake/mailer"
 
 	app "gophercrm-v2"
 )
@@ -92,3 +99,129 @@ func mustDecode(t *testing.T, body []byte, dst any) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// useLoopbackOutbound captures the application's emails and lets it
+// deliver webhooks to the given httptest servers (loopback addresses and
+// their ports are refused by default); it returns the capturing transport.
+func useLoopbackOutbound(t *testing.T, a *app.Application, servers ...*httptest.Server) *mailer.MemoryTransport {
+	t.Helper()
+	mem := mailer.NewMemoryTransport()
+	out := &a.Tables().Outbound
+	out.Mail = mem
+	out.Egress.AllowedCIDRs = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+	for _, srv := range servers {
+		u, err := url.Parse(srv.URL)
+		if err != nil {
+			t.Fatalf("server URL: %v", err)
+		}
+		port, err := strconv.Atoi(u.Port())
+		if err != nil {
+			t.Fatalf("server port: %v", err)
+		}
+		out.Egress.AllowedPorts = append(out.Egress.AllowedPorts, port)
+	}
+	return mem
+}
+
+// drainJobs runs the queued background jobs until none is ready and
+// returns how many ran; failing jobs stay queued for their retry.
+func drainJobs(t *testing.T, a *app.Application) int {
+	t.Helper()
+	conn, err := a.Tables().Users.Connection()
+	if err != nil {
+		t.Fatalf("connection: %v", err)
+	}
+	n, err := jobs.RunAllPending(t.Context(), conn, a.Tables().JobRegistry())
+	if err != nil {
+		t.Fatalf("run jobs: %v", err)
+	}
+	return n
+}
+
+// hookReceiver is a webhook endpoint that records what it receives and
+// answers with status (200 when zero).
+type hookReceiver struct {
+	*httptest.Server
+	mu       sync.Mutex
+	status   int
+	requests []hookRequest
+}
+
+type hookRequest struct {
+	Header http.Header
+	Body   []byte
+}
+
+func newHookReceiver(t *testing.T) *hookReceiver {
+	t.Helper()
+	r := &hookReceiver{}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		r.mu.Lock()
+		r.requests = append(r.requests, hookRequest{Header: req.Header.Clone(), Body: body})
+		status := r.status
+		r.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+		}
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func (r *hookReceiver) setStatus(status int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.status = status
+}
+
+func (r *hookReceiver) received() []hookRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]hookRequest(nil), r.requests...)
+}
+
+// events returns the names of the events received, in order.
+func (r *hookReceiver) events() []string {
+	var names []string
+	for _, req := range r.received() {
+		names = append(names, req.Header.Get("X-GopherCRM-Event"))
+	}
+	return names
+}
+
+// mustCreate POSTs payload to path as token and returns the id of the
+// created record, found under key in the 201 response.
+func mustCreate(t *testing.T, h http.Handler, path, key string, payload map[string]any, token string) int {
+	t.Helper()
+	code, body := callAPI(t, h, http.MethodPost, path, payload, token)
+	if code != http.StatusCreated {
+		t.Fatalf("POST %s = %d (%s)", path, code, body)
+	}
+	var out map[string]struct {
+		ID int `json:"id"`
+	}
+	mustDecode(t, body, &out)
+	if out[key].ID <= 0 {
+		t.Fatalf("POST %s: no %q id in %s", path, key, body)
+	}
+	return out[key].ID
+}
+
+// jsonBody encodes payload as a JSON request body.
+func jsonBody(payload any) (string, error) {
+	b, err := json.Marshal(payload)
+	return string(b), err
+}
+
+// bootstrapError returns the error a new application's Bootstrap gives
+// under the current environment.
+func bootstrapError(t *testing.T) error {
+	t.Helper()
+	t.Setenv("DATABASE_URL", "sqlite:///"+filepath.Join(t.TempDir(), "boot.sqlite"))
+	t.Setenv("SECURITY_SALT", "gophercrm-v2-test-salt-at-least-32-chars-long")
+	t.Setenv("JWT_SECRET", "gophercrm-v2-jwt-secret-at-least-32-chars-long")
+	datasource.Drop("default")
+	t.Cleanup(func() { datasource.Drop("default") })
+	return app.New().Bootstrap(context.Background())
+}

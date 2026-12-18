@@ -34,16 +34,25 @@ func NewWebhooksController(t *model.Tables, policy *authorization.RolePermission
 
 // RotateSecret handles POST /api/v1/webhooks/{id}/rotate-secret.
 func (c *WebhooksController) RotateSecret(ctx context.Context, id int) error {
-	secret, err := c.tables.RotateWebhookSecret(ctx, id)
+	w, err := c.LoadAuthorized(ctx, c, "edit", id)
+	if err != nil {
+		return err
+	}
+	secret, err := c.tables.RotateWebhookSecret(ctx, w.ID)
 	if err != nil {
 		return err
 	}
 	return c.RespondJSON(http.StatusOK, map[string]any{"secret": secret})
 }
 
-// Ping handles POST /api/v1/webhooks/{id}/ping.
+// Ping handles POST /api/v1/webhooks/{id}/ping: it sends a signed
+// webhook.ping to the endpoint and returns the recorded delivery.
 func (c *WebhooksController) Ping(ctx context.Context, id int) error {
-	d, err := c.tables.RecordWebhookPing(ctx, id)
+	w, err := c.LoadAuthorized(ctx, c, "edit", id)
+	if err != nil {
+		return err
+	}
+	d, err := c.tables.PingWebhook(ctx, w)
 	if err != nil {
 		return err
 	}
@@ -52,12 +61,17 @@ func (c *WebhooksController) Ping(ctx context.Context, id int) error {
 
 // Deliveries handles GET /api/v1/webhooks/{id}/deliveries.
 func (c *WebhooksController) Deliveries(ctx context.Context, id int) error {
+	w, err := c.LoadAuthorized(ctx, c, "view", id)
+	if err != nil {
+		return err
+	}
 	rows, err := c.tables.Webhooks.Deliveries.Find().
-		Where(map[string]any{"WebhookDeliveries.webhook_id": id}).
+		Where(map[string]any{"WebhookDeliveries.webhook_id": w.ID}).
 		OrderBy(map[string]string{"WebhookDeliveries.id": "DESC"}).
+		Limit(subresourceLimit).
 		All(ctx)
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{"webhook_id": id, "deliveries": rows})
+	return c.RespondJSON(http.StatusOK, map[string]any{"webhook_id": w.ID, "deliveries": rows, "events": model.DomainEvents})
 }

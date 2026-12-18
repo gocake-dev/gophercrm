@@ -33,14 +33,19 @@ func NewFormsController(t *model.Tables, policy *authorization.RolePermissionPol
 
 // Submissions handles GET /api/v1/forms/{id}/submissions.
 func (c *FormsController) Submissions(ctx context.Context, id int) error {
+	form, err := c.LoadAuthorized(ctx, c, "view", id)
+	if err != nil {
+		return err
+	}
 	rows, err := c.tables.WebForms.Submissions.Find().
-		Where(map[string]any{"FormSubmissions.form_id": id}).
+		Where(map[string]any{"FormSubmissions.form_id": form.ID}).
 		OrderBy(map[string]string{"FormSubmissions.id": "DESC"}).
+		Limit(subresourceLimit).
 		All(ctx)
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{"form_id": id, "submissions": rows})
+	return c.RespondJSON(http.StatusOK, map[string]any{"form_id": form.ID, "submissions": rows})
 }
 
 // PublicFormsController serves unauthenticated lead/ticket web form capture
@@ -89,21 +94,19 @@ func (c *PublicFormsController) Submit(ctx context.Context, slug string) error {
 		return err
 	}
 	resp := map[string]any{"accepted": true}
-	if sub.ConfirmToken != "" {
+	if sub.Status == model.SubmissionPendingConfirm {
 		resp["requires_confirmation"] = true
 	}
 	return c.RespondJSON(http.StatusAccepted, resp)
 }
 
-// Confirm handles GET /api/v1/public/forms/confirm/{token}.
+// Confirm handles POST /api/v1/public/forms/confirm/{token}. It is a POST
+// because it creates the lead or ticket: a mail scanner that follows the
+// link of the opt-in email only loads the UI page, which confirms on a click.
 func (c *PublicFormsController) Confirm(ctx context.Context, token string) error {
 	sub, err := c.tables.ConfirmWebFormSubmission(ctx, token)
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{
-		"confirmed": true,
-		"lead_id":   sub.LeadID,
-		"ticket_id": sub.TicketID,
-	})
+	return c.RespondJSON(http.StatusOK, map[string]any{"confirmed": sub.Status == model.SubmissionAccepted})
 }

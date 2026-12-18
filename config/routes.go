@@ -176,7 +176,7 @@ func Routes(routes *routing.RouteBuilder) {
 			},
 		}, nil)
 		v1.Scope("/public/forms", map[string]string{"controller": "PublicForms"}, func(pf *routing.RouteBuilder) {
-			pf.Connect("/confirm/{token}", map[string]string{"action": "confirm"}, routing.RouteOptions{Methods: []string{http.MethodGet}, Pass: []string{"token"}})
+			pf.Connect("/confirm/{token}", map[string]string{"action": "confirm"}, routing.RouteOptions{Methods: []string{http.MethodPost}, Pass: []string{"token"}})
 			pf.Connect("/{slug}/submit", map[string]string{"action": "submit"}, routing.RouteOptions{Methods: []string{http.MethodPost}, Pass: []string{"slug"}})
 			pf.Connect("/{slug}", map[string]string{"action": "view"}, routing.RouteOptions{Methods: []string{http.MethodGet}, Pass: []string{"slug"}})
 		})
@@ -196,6 +196,7 @@ func Routes(routes *routing.RouteBuilder) {
 			aeo.Connect("/providers", map[string]string{"controller": "AEO", "action": "providers"}, routing.RouteOptions{Methods: []string{http.MethodGet}})
 			aeo.Connect("/providers/{engine}", map[string]string{"controller": "AEO", "action": "upsertProvider"}, routing.RouteOptions{Methods: []string{http.MethodPut}, Pass: []string{"engine"}})
 			aeo.Connect("/runs", map[string]string{"controller": "AEO", "action": "run"}, routing.RouteOptions{Methods: []string{http.MethodPost}})
+			aeo.Connect("/runs/{id}", map[string]string{"controller": "AEO", "action": "viewRun"}, routing.RouteOptions{Methods: []string{http.MethodGet}, Pass: []string{"id"}})
 			aeo.Resources("AEOPrompts", routing.ResourceOptions{
 				Path: "/prompts",
 				ID:   routing.IDPattern,
