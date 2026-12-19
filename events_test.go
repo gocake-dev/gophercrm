@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -229,5 +230,50 @@ func TestWebhookPingRotationAndEgressGuard(t *testing.T) {
 	}
 	if code, _ := callAPI(t, h, http.MethodGet, "/api/v1/webhooks/99999/deliveries", nil, tok); code != http.StatusNotFound {
 		t.Errorf("deliveries of a missing webhook = %d, want 404", code)
+	}
+}
+
+func TestInactiveWebhookDeliveryDropped(t *testing.T) {
+	a, h := newTestApp(t)
+	admin := registerUser(t, h, "admin@hooks-inactive.test", "Admin", "Secret!123")
+	tok := admin.AccessToken
+	recv := newHookReceiver(t)
+	useLoopbackOutbound(t, a, recv.Server)
+
+	wID := mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{
+		"name":        "Deactivated",
+		"url":         recv.URL,
+		"events_json": `["lead.created"]`,
+	}, tok)
+
+	w, err := a.Tables().Webhooks.Get(t.Context(), wID)
+	if err != nil {
+		t.Fatalf("get webhook: %v", err)
+	}
+	d := &model.WebhookDelivery{
+		WebhookID:   w.ID,
+		Event:       model.EventLeadCreated,
+		PayloadJSON: `{"event":"lead.created"}`,
+		Signature:   model.SignWebhookPayload(w.Secret, []byte(`{"event":"lead.created"}`)),
+		Status:      model.DeliveryPending,
+		CreatedAt:   w.CreatedAt,
+	}
+	if err := a.Tables().Webhooks.Deliveries.SaveOrFail(t.Context(), d); err != nil {
+		t.Fatalf("save delivery: %v", err)
+	}
+	if code, body := callAPI(t, h, http.MethodPut, fmt.Sprintf("/api/v1/webhooks/%d", w.ID), map[string]any{
+		"is_active": false,
+	}, tok); code != http.StatusOK {
+		t.Fatalf("deactivate webhook = %d (%s)", code, body)
+	}
+	got, err := a.Tables().DeliverWebhook(t.Context(), d.ID)
+	if err == nil {
+		t.Fatalf("expected discard error for inactive webhook, got nil")
+	}
+	if got == nil || got.Status != model.DeliveryFailed || got.LastError != "webhook is inactive" {
+		t.Fatalf("unexpected delivery state: %+v", got)
+	}
+	if len(recv.received()) != 0 {
+		t.Fatalf("inactive webhook received %d requests, want 0", len(recv.received()))
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gocake-dev/gocake/datasource"
 	"github.com/gocake-dev/gocake/event"
 	"github.com/gocake-dev/gocake/orm"
 	"github.com/gocake-dev/gocake/validation"
@@ -93,7 +94,7 @@ func NewWebFormsTable() *WebFormsTable {
 		NotEmptyString("slug", validation.Message("slug is required")).
 		MaxLength("slug", 80).
 		InList("target_type", []any{FormTargetLead, FormTargetTicket}, validation.Message("target_type must be lead or ticket")).
-		Add("fields_json", "validFields", validation.Rule{Func: validFormFields, Message: "fields_json must be a JSON array of fields with a unique name and a type of text, email, tel, textarea or select"}).
+		Add("fields_json", "validFields", validation.Rule{Func: validFormFields, Message: "fields_json must be a JSON array of fields with a unique name and a type of text, email, tel, textarea, select or checkbox"}).
 		GreaterThanOrEqual("min_submit_seconds", 0, validation.Message("min_submit_seconds must be >= 0")))
 	t.OnBuildRules(func(_ context.Context, _ *event.Event, rules *orm.RulesChecker[WebForm]) error {
 		rules.Add(rules.IsUnique([]string{"slug"}, "A form with this slug already exists"))
@@ -260,28 +261,46 @@ func (f *WebForm) allowsOrigin(origin string) bool {
 }
 
 // ConfirmWebFormSubmission completes a double opt-in: it creates the lead or
-// ticket of the pending submission that token belongs to.
+// ticket of the pending submission that token belongs to. It locks the
+// submission row inside a transaction so concurrent confirmations cannot create
+// duplicate records.
 func (t *Tables) ConfirmWebFormSubmission(ctx context.Context, token string) (*FormSubmission, error) {
-	sub, err := t.WebForms.Submissions.Find().Where(map[string]any{
-		"FormSubmissions.confirm_token": strings.TrimSpace(token),
-		"FormSubmissions.status":        SubmissionPendingConfirm,
-	}).FirstOrFail(ctx)
-	if err != nil {
-		return nil, err
-	}
-	form, err := t.WebForms.Get(ctx, sub.FormID)
-	if err != nil {
-		return nil, err
-	}
-	var answers map[string]string
-	if err := json.Unmarshal([]byte(sub.PayloadJSON), &answers); err != nil {
-		return nil, err
-	}
-	if err := orm.SetColumnValue(sub, "status", SubmissionAccepted); err != nil {
-		return nil, err
-	}
-	sub.ConfirmToken = ""
-	return sub, t.materializeFormSubmission(ctx, form, sub, answers)
+	trimmed := strings.TrimSpace(token)
+	var confirmed *FormSubmission
+	err := t.WebForms.Transactional(ctx, func(txCtx context.Context) error {
+		found, err := t.WebForms.Submissions.Find().Where(map[string]any{
+			"FormSubmissions.confirm_token": trimmed,
+			"FormSubmissions.status":        SubmissionPendingConfirm,
+		}).FirstOrFail(txCtx)
+		if err != nil {
+			return err
+		}
+		sub, err := t.WebForms.Submissions.GetForUpdate(txCtx, found.ID)
+		if err != nil {
+			return err
+		}
+		if sub.Status != SubmissionPendingConfirm || sub.ConfirmToken != trimmed {
+			return &datasource.RecordNotFoundError{Table: "form_submissions"}
+		}
+		form, err := t.WebForms.Get(txCtx, sub.FormID)
+		if err != nil {
+			return err
+		}
+		var answers map[string]string
+		if err := json.Unmarshal([]byte(sub.PayloadJSON), &answers); err != nil {
+			return err
+		}
+		if err := orm.SetColumnValue(sub, "status", SubmissionAccepted); err != nil {
+			return err
+		}
+		sub.ConfirmToken = ""
+		if err := t.materializeFormSubmission(txCtx, form, sub, answers); err != nil {
+			return err
+		}
+		confirmed = sub
+		return nil
+	})
+	return confirmed, err
 }
 
 // materializeFormSubmission creates the lead or ticket of an accepted

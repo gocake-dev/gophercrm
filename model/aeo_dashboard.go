@@ -2,7 +2,9 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/gocake-dev/gocake/orm"
 )
@@ -169,9 +171,41 @@ func aeoCountBy[E any](ctx context.Context, table *orm.Table[E], field string, c
 	}
 	counts := make(map[string]int, len(rows))
 	for _, row := range rows {
-		counts[row[field].(string)] = int(row["total"].(int64))
+		counts[rowString(row[field])] = rowInt(row["total"])
 	}
 	return counts, nil
+}
+
+func rowString(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []byte:
+		return string(x)
+	case nil:
+		return ""
+	default:
+		return fmt.Sprint(x)
+	}
+}
+
+func rowInt(v any) int {
+	switch x := v.(type) {
+	case int64:
+		return int(x)
+	case int:
+		return x
+	case uint64:
+		return int(x)
+	case []byte:
+		n, _ := strconv.Atoi(string(x))
+		return n
+	case string:
+		n, _ := strconv.Atoi(x)
+		return n
+	default:
+		return 0
+	}
 }
 
 func aeoPercent(part, total int) float64 {

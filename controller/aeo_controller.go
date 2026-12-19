@@ -185,9 +185,8 @@ func (c *AEOController) UpsertProvider(ctx context.Context, engine string) error
 	return c.RespondJSON(http.StatusOK, map[string]any{"provider": prov.Status()})
 }
 
-// Run handles POST /api/v1/aeo/runs: it records the run, then asks every
-// active prompt on every configured answer engine and responds with the
-// finished run.
+// Run handles POST /api/v1/aeo/runs: it queues a new visibility run for the
+// background worker and responds 202 Accepted with the queued run.
 func (c *AEOController) Run(ctx context.Context) error {
 	var uid *int
 	if u, ok := authentication.IdentityEntity[model.User](c.Request()); ok {

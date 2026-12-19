@@ -142,6 +142,12 @@ func (t *Tables) DeliverWebhook(ctx context.Context, deliveryID int) (*WebhookDe
 	if err != nil {
 		return nil, jobs.Discard(err)
 	}
+	if !w.IsActive {
+		d.Status = DeliveryFailed
+		d.LastError = "webhook is inactive"
+		_ = t.Webhooks.Deliveries.SaveOrFail(ctx, d)
+		return d, jobs.Discard(errors.New("webhook is inactive"))
+	}
 	return d, t.sendWebhook(ctx, w, d)
 }
 
