@@ -145,7 +145,7 @@ export const AEODashboardPage: React.FC = () => {
       <div className="space-between" style={{ marginBottom: 16 }}>
         <h1>GEO / Answer-Engine Visibility</h1>
         <div className="row">
-          <Link to="/aeo/prompts" className="btn">Prompts</Link>
+          {can('aeo_prompts.index') && <Link to="/aeo/prompts" className="btn">Prompts</Link>}
           <Link to="/aeo/citations" className="btn">Citations</Link>
           <Link to="/aeo/settings" className="btn">Brand &amp; Providers</Link>
           {can('aeo.manage') && (
@@ -175,7 +175,7 @@ export const AEODashboardPage: React.FC = () => {
           </div>
           <div className="row">
             <Link to="/aeo/settings" className="btn">Configure brand &amp; providers</Link>
-            <Link to="/aeo/prompts" className="btn">Manage prompts</Link>
+            {can('aeo_prompts.index') && <Link to="/aeo/prompts" className="btn">Manage prompts</Link>}
           </div>
         </Card>
       )}
@@ -519,7 +519,7 @@ export const AEOSettingsPage: React.FC = () => {
           <FormField id="aeo-aliases" label="Aliases (comma-separated)" value={aliases} onChange={setAliases} help="Other names answers may use for the brand; they count as brand mentions." />
           <FormField id="aeo-domains" label="Owned Domains (comma-separated)" value={domains} onChange={setDomains} placeholder="halvenmark.example" />
           <FormField id="aeo-comps" label="Competitors (comma-separated)" value={competitors} onChange={setCompetitors} />
-          <Button type="submit" variant="primary">Save Brand Profile</Button>
+          {can('aeo.manage') && <Button type="submit" variant="primary">Save Brand Profile</Button>}
         </form>
       </Card>
 

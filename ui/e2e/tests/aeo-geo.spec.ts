@@ -150,4 +150,47 @@ test.describe('GEO / Answer-Engine Visibility (AEO)', () => {
     await page.getByTestId('aeo-run-btn').click();
     await expect(page.getByTestId('aeo-run-result')).toContainText('failed: no answer was recorded');
   });
+
+  test('hides Tracked Prompts and Save Brand Profile for custom role with aeo.view only', async ({ page, request }) => {
+    const { token } = await ensureAdmin(request);
+    const roleName = unique('aeoviewer').replace(/-/g, '_');
+    const roleRes = await request.post('/api/v1/roles', {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        name: roleName,
+        description: 'Can view AEO dashboard only',
+        permissions_json: JSON.stringify({ 'dashboard.view': 'all', 'aeo.view': 'all' }),
+      },
+    });
+    expect(roleRes.status()).toBe(201);
+
+    const email = `${unique('viewer')}@e2e.test`;
+    const password = 'Password!123';
+    const reg = await request.post('/api/v1/auth/register', {
+      data: { name: 'AEO Viewer', email, password },
+    });
+    expect(reg.status()).toBe(201);
+    const userId = (await reg.json()).user.id;
+    const rolePatch = await request.patch(`/api/v1/users/${userId}/role`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { role: roleName },
+    });
+    expect(rolePatch.status()).toBe(200);
+
+    await loginUI(page, email, password);
+    await expect(page.getByRole('link', { name: 'GEO Dashboard', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tracked Prompts' })).toHaveCount(0);
+
+    await page.getByRole('link', { name: 'GEO Dashboard', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'GEO / Answer-Engine Visibility' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Prompts', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('aeo-run-btn')).toHaveCount(0);
+
+    await page.getByRole('link', { name: 'GEO Settings' }).click();
+    await expect(page.getByRole('heading', { name: 'GEO / AEO Settings' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save Brand Profile' })).toHaveCount(0);
+
+    await page.goto('/aeo/prompts');
+    await expect(page.getByText('You do not have permission to view this page.')).toBeVisible();
+  });
 });

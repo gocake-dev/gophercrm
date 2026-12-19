@@ -51,7 +51,7 @@ export const App: React.FC = () => (
           <Route path="api-keys" element={<Protected perm="apikeys.manage"><APIKeysPage /></Protected>} />
           <Route path="notifications" element={<Protected perm="notifications.index"><NotificationsPage /></Protected>} />
           <Route path="aeo" element={<Protected perm="aeo.view"><AEODashboardPage /></Protected>} />
-          <Route path="aeo/prompts" element={<Protected perm="aeo.view"><AEOPromptsPage /></Protected>} />
+          <Route path="aeo/prompts" element={<Protected perm="aeo_prompts.index"><AEOPromptsPage /></Protected>} />
           <Route path="aeo/citations" element={<Protected perm="aeo.view"><AEOCitationsPage /></Protected>} />
           <Route path="aeo/settings" element={<Protected perm="aeo.view"><AEOSettingsPage /></Protected>} />
         </Route>

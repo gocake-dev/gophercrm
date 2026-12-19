@@ -41,7 +41,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     title: 'GEO / AI Visibility',
     items: [
       { to: '/aeo', label: 'GEO Dashboard', perm: 'aeo.view' },
-      { to: '/aeo/prompts', label: 'Tracked Prompts', perm: 'aeo.view' },
+      { to: '/aeo/prompts', label: 'Tracked Prompts', perm: 'aeo_prompts.index' },
       { to: '/aeo/citations', label: 'Citations', perm: 'aeo.view' },
       { to: '/aeo/settings', label: 'GEO Settings', perm: 'aeo.view' },
     ],
