@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gocake-dev/gocake/jobs"
+	"github.com/gocake-dev/gocake/orm"
 )
 
 const (
@@ -399,7 +400,7 @@ func (t *Tables) recordAEOAnswer(ctx context.Context, runID int, result aeoTaskR
 		row.CitationsJSON = string(citationsRaw)
 	}
 	return t.AEO.Answers.Transactional(ctx, func(txCtx context.Context) error {
-		if err := t.AEO.Answers.SaveOrFail(txCtx, row); err != nil {
+		if err := t.AEO.Answers.SaveOrFail(txCtx, row, orm.WriteZero("answer_text", "error", "latency_ms")); err != nil {
 			return err
 		}
 		for _, s := range sources {

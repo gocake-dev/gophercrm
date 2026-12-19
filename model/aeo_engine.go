@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -111,10 +110,6 @@ var aeoFailureMessages = map[string]string{
 	aeoFailureUnknown:    "engine request failed",
 }
 
-// errAEORedirect stops the HTTP client from following a redirect: an engine
-// endpoint that redirects would take the API key to another origin.
-var errAEORedirect = errors.New("aeo: redirect not followed")
-
 // AnswerEngineError is the sanitized form of every engine failure. Its message
 // is built only from the engine name, a fixed category text and the numeric
 // HTTP status.
@@ -177,10 +172,10 @@ func classifyAEOEngineError(engine string, err error) *AnswerEngineError {
 		return failure(aeoFailureCanceled)
 	case errors.Is(err, context.DeadlineExceeded):
 		return failure(aeoFailureTimeout)
+	case errors.Is(err, client.ErrEgressRedirectBlocked):
+		return failure(aeoFailureRedirect)
 	case errors.Is(err, client.ErrEgressBlocked):
 		return failure(aeoFailureEgress)
-	case errors.Is(err, errAEORedirect):
-		return failure(aeoFailureRedirect)
 	case errors.As(err, &openaiErr):
 		return &AnswerEngineError{Engine: engine, Category: aeoFailureHTTPStatus, StatusCode: openaiErr.StatusCode}
 	case errors.As(err, &anthropicErr):
@@ -221,24 +216,18 @@ type AEOEgress struct {
 	http   *http.Client
 }
 
-// NewAEOEgress binds an HTTP client to policy: every connection is dialed
-// through GoCake's SSRF-safe dialer, no proxy is used and no redirect is
-// followed.
+// NewAEOEgress binds an HTTP client to policy using GoCake's NewSafeHTTPClient:
+// every connection is dialed through GoCake's SSRF-safe dialer, no proxy is
+// used, no redirect is followed, and plain http is permitted only when the
+// operator explicitly opened AllowedCIDRs (e.g. a self-hosted model server).
 func NewAEOEgress(policy client.EgressPolicy) *AEOEgress {
-	transport := &http.Transport{
-		DialContext:           client.NewSafeDialContext(policy),
-		ForceAttemptHTTP2:     true,
-		MaxIdleConnsPerHost:   4,
-		IdleConnTimeout:       30 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 2 * time.Minute,
+	if len(policy.AllowedSchemes) == 0 && len(policy.AllowedCIDRs) == 0 {
+		policy.AllowedSchemes = []string{"https"}
 	}
+	policy.BlockRedirects = true
 	return &AEOEgress{
 		policy: policy,
-		http: &http.Client{
-			Transport:     transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return errAEORedirect },
-		},
+		http:   client.NewSafeHTTPClient(policy, client.WithResponseHeaderTimeout(2*time.Minute)),
 	}
 }
 
@@ -248,16 +237,10 @@ func (g *AEOEgress) close() { g.http.CloseIdleConnections() }
 // HTTPClient returns the guarded client engine SDKs must send through.
 func (g *AEOEgress) HTTPClient() *http.Client { return g.http }
 
-// permitsEndpoint reports whether baseURL may be used at all: https always,
-// plain http only when the operator has opened the policy to chosen networks
-// (AllowedCIDRs), as for a self-hosted model server.
-// The destination address itself is checked by the dialer on every connection.
+// permitsEndpoint reports whether baseURL satisfies the egress policy's scheme
+// and host rules before creating an SDK client.
 func (g *AEOEgress) permitsEndpoint(baseURL string) bool {
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	return u.Scheme == "https" || (u.Scheme == "http" && len(g.policy.AllowedCIDRs) > 0)
+	return g.policy.ValidateURL(baseURL) == nil
 }
 
 // NewAnswerEngine builds the client for one configured provider. A provider

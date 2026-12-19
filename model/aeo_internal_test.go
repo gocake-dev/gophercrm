@@ -34,7 +34,7 @@ func TestClassifyAEOEngineError(t *testing.T) {
 		"canceled":          {fmt.Errorf("ask: %w", context.Canceled), "kimi: request canceled"},
 		"deadline":          {context.DeadlineExceeded, "kimi: request timed out"},
 		"egress":            {fmt.Errorf("%w: destination IP 10.0.0.1 is not permitted", client.ErrEgressBlocked), "kimi: destination address not permitted by the egress policy"},
-		"redirect":          {&url.Error{Op: "Post", URL: "https://secret.example/?key=1", Err: errAEORedirect}, "kimi: redirect response not followed"},
+		"redirect":          {&url.Error{Op: "Post", URL: "https://secret.example/?key=1", Err: fmt.Errorf("%w: %w", client.ErrEgressBlocked, client.ErrEgressRedirectBlocked)}, "kimi: redirect response not followed"},
 		"openai status":     {&openai.Error{StatusCode: http.StatusBadRequest}, "kimi: request rejected by the engine (HTTP 400)"},
 		"anthropic status":  {&anthropic.Error{StatusCode: http.StatusForbidden}, "kimi: authentication rejected by the engine (HTTP 403)"},
 		"odd status":        {&openai.Error{StatusCode: 399}, "kimi: unexpected HTTP status from the engine (HTTP 399)"},
