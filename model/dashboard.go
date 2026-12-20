@@ -39,10 +39,6 @@ func (t *Tables) BuildDashboardSummary(ctx context.Context, ownerScopeID *int) (
 		tsq = tsq.Where(map[string]any{"Tasks.assigned_to_id": *ownerScopeID})
 	}
 
-	leads, err := lq.All(ctx)
-	if err != nil {
-		return nil, err
-	}
 	customersCount, err := cq.Count(ctx)
 	if err != nil {
 		return nil, err
@@ -51,51 +47,54 @@ func (t *Tables) BuildDashboardSummary(ctx context.Context, ownerScopeID *int) (
 	if err != nil {
 		return nil, err
 	}
-	deals, err := dq.All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	tickets, err := tkq.All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	tasks, err := tsq.All(ctx)
-	if err != nil {
-		return nil, err
-	}
 
+	// The rows are only counted, so they are read in bounded batches
+	// rather than loaded whole.
 	leadsByStatus := map[string]int{}
-	converted := 0
-	for _, l := range leads {
+	totalLeads, converted := 0, 0
+	err = eachInBatches(ctx, lq, "Leads.id", func(l *Lead) int { return l.ID }, func(l *Lead) {
+		totalLeads++
 		leadsByStatus[l.Status]++
 		if l.Status == LeadStatusConverted {
 			converted++
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	var convRate float64
-	if len(leads) > 0 {
-		convRate = float64(converted) / float64(len(leads))
+	if totalLeads > 0 {
+		convRate = float64(converted) / float64(totalLeads)
 	}
 
 	ticketsByPriority := map[string]int{}
 	openTickets := 0
-	for _, tk := range tickets {
+	err = eachInBatches(ctx, tkq, "Tickets.id", func(tk *Ticket) int { return tk.ID }, func(tk *Ticket) {
 		ticketsByPriority[tk.Priority]++
 		if tk.Status != TicketStatusResolved && tk.Status != TicketStatusClosed {
 			openTickets++
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	tasksByStatus := map[string]int{}
 	pendingTasks := 0
-	for _, ts := range tasks {
+	err = eachInBatches(ctx, tsq, "Tasks.id", func(ts *Task) int { return ts.ID }, func(ts *Task) {
 		tasksByStatus[ts.Status]++
 		if ts.Status == TaskStatusPending || ts.Status == TaskStatusInProgress {
 			pendingTasks++
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 
-	pipeline := BuildPipelineSummary(deals)
+	pipeline, err := PipelineSummary(ctx, dq)
+	if err != nil {
+		return nil, err
+	}
 	wonByCurrency := map[string]int64{}
 	for _, b := range pipeline {
 		if b.Stage == DealStageWon {
@@ -105,7 +104,7 @@ func (t *Tables) BuildDashboardSummary(ctx context.Context, ownerScopeID *int) (
 
 	return &DashboardSummary{
 		Totals: DashboardTotals{
-			Leads:        len(leads),
+			Leads:        totalLeads,
 			Customers:    int(customersCount),
 			Companies:    int(companiesCount),
 			OpenTickets:  openTickets,

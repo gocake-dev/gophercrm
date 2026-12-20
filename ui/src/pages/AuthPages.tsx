@@ -106,7 +106,7 @@ export const RegisterPage: React.FC = () => {
     <div className="auth-page">
       <Card className="auth-card">
         <h1>Create Account</h1>
-        <p className="muted" style={{ marginBottom: 16 }}>First registered account bootstraps as Admin; subsequent accounts join as Sales.</p>
+        <p className="muted" style={{ marginBottom: 16 }}>Self-registration is available only when the administrator has enabled it; new accounts never get administrator rights.</p>
         {error && <Alert variant="error">{error}</Alert>}
         <form onSubmit={onSubmit} noValidate>
           <FormField id="reg-name" label="Name" type="text" value={name} onChange={setName} required />

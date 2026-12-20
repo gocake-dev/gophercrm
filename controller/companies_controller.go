@@ -6,7 +6,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // CompaniesController serves /api/v1/companies via GoCake's scaffold.NewAPI
@@ -26,5 +26,6 @@ func NewCompaniesController(t *model.Tables, policy *authorization.RolePermissio
 		{Field: "name", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "companies", "owner_id")
+	strictFields(s)
 	return &CompaniesController{Scaffold: s}
 }

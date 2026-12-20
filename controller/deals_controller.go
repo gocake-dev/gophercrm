@@ -9,7 +9,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // DealsController serves /api/v1/deals via GoCake's scaffold.NewAPI plus
@@ -33,6 +33,7 @@ func NewDealsController(t *model.Tables, policy *authorization.RolePermissionPol
 		{Field: "title", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "deals", "owner_id")
+	strictFields(s)
 	return &DealsController{Scaffold: s, tables: t}
 }
 
@@ -46,13 +47,11 @@ func (c *DealsController) Pipeline(ctx context.Context) error {
 	if cid := c.Request().Query().Get("company_id"); cid != "" {
 		q = q.Where(map[string]any{"Deals.company_id": cid})
 	}
-	deals, err := q.OrderBy(map[string]string{"Deals.id": "ASC"}).All(ctx)
+	stages, err := model.PipelineSummary(ctx, q)
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{
-		"stages": model.BuildPipelineSummary(deals),
-	})
+	return c.RespondJSON(http.StatusOK, map[string]any{"stages": stages})
 }
 
 // History handles GET /api/v1/deals/{id}/history returning the ordered stage
@@ -62,15 +61,19 @@ func (c *DealsController) History(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	rows, err := c.tables.Deals.History.Find().
+	window, err := listWindowOf(c.Request())
+	if err != nil {
+		return err
+	}
+	rows, page, err := listPage(ctx, c.tables.Deals.History.Find().
 		Where(map[string]any{"DealStageHistory.deal_id": deal.ID}).
-		OrderBy(map[string]string{"DealStageHistory.id": "ASC"}).
-		All(ctx)
+		OrderBy(map[string]string{"DealStageHistory.id": "ASC"}), window)
 	if err != nil {
 		return err
 	}
 	return c.RespondJSON(http.StatusOK, map[string]any{
-		"deal_id": deal.ID,
-		"history": rows,
+		"deal_id":    deal.ID,
+		"history":    rows,
+		"pagination": page,
 	})
 }

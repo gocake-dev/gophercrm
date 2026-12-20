@@ -13,7 +13,7 @@ import (
 	"github.com/gocake-dev/gocake/orm"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // TasksController serves /api/v1/tasks via GoCake's scaffold.NewAPI plus
@@ -38,6 +38,7 @@ func NewTasksController(t *model.Tables, policy *authorization.RolePermissionPol
 		{Field: "title", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "tasks", "assigned_to_id")
+	strictFields(s)
 
 	baseScope := s.ScopeQuery
 	s.ScopeQuery = func(ctx context.Context, ctrl controller.Controller, q *orm.Query[model.Task]) (*orm.Query[model.Task], error) {

@@ -167,3 +167,31 @@ func TestAEOEngineHelpers(t *testing.T) {
 		t.Fatalf("gemini engine = %v, %v", engine, err)
 	}
 }
+
+// An engine's default model comes from AEO_MODEL_<ENGINE> when the
+// deployment sets it; the provider's own override still wins.
+func TestAEODefaultModelIsConfigurable(t *testing.T) {
+	for _, engine := range SupportedAEOEngines {
+		builtIn := aeoEngineDefaults[engine].model
+		if builtIn == "" || aeoDefaultModel(engine) != builtIn {
+			t.Fatalf("%s: default model %q, built-in %q", engine, aeoDefaultModel(engine), builtIn)
+		}
+		env := aeoModelEnvPrefix + strings.ToUpper(engine)
+		t.Setenv(env, "  deployment-model  ")
+		p := &AEOProvider{Engine: engine}
+		if p.Model() != "deployment-model" || p.Status().DefaultModel != "deployment-model" {
+			t.Fatalf("%s: with %s set, model %q, default %q", engine, env, p.Model(), p.Status().DefaultModel)
+		}
+		p.ModelOverride = "stored-override"
+		if p.Model() != "stored-override" {
+			t.Fatalf("%s: the provider's override lost to %s: %q", engine, env, p.Model())
+		}
+		t.Setenv(env, strings.Repeat("m", aeoModelMaxLength+1))
+		if got := aeoDefaultModel(engine); got != builtIn {
+			t.Fatalf("%s: an overlong %s was used: %q", engine, env, got)
+		}
+	}
+	if got := aeoDefaultModel("unknown"); got != "" {
+		t.Fatalf("unknown engine default model = %q", got)
+	}
+}

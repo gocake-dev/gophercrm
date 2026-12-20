@@ -6,7 +6,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // CustomersController delegates 100% of /api/v1/customers JSON CRUD, pagination,
@@ -26,5 +26,6 @@ func NewCustomersController(t *model.Tables, policy *authorization.RolePermissio
 		{Field: "company", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "customers", "assigned_to_id")
+	strictFields(s)
 	return &CustomersController{Scaffold: s}
 }

@@ -16,8 +16,8 @@ import (
 	"github.com/gocake-dev/gocake/jobs"
 	"github.com/gocake-dev/gocake/utility"
 
-	app "gophercrm-v2"
-	"gophercrm-v2/model"
+	app "github.com/gocake-dev/gophercrm/v2"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // fakeEngine is an httptest server standing in for the answer engines. Tests
@@ -302,7 +302,7 @@ func TestAEORunAsksEveryConfiguredEngine(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	promptID := createAEOPrompt(t, h, admin.AccessToken, question)
 
@@ -488,7 +488,7 @@ func TestAEORunRecordsEngineFailures(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 	setAEOProvider(t, h, admin.AccessToken, "anthropic", map[string]any{"api_key": "sk-ant-bad", "base_url_override": engine.srv.URL + "/anthropic"})
@@ -568,7 +568,7 @@ func TestAEOEngineTransportOutcomes(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 	for _, name := range []string{"anthropic", "openai", "gemini", "kimi", "perplexity", "custom"} {
@@ -616,7 +616,7 @@ func TestAEOEgressPolicyGuardsEngineEndpoints(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 	setAEOProvider(t, h, admin.AccessToken, "custom", map[string]any{"base_url_override": engine.srv.URL + "/v1"})
@@ -660,7 +660,7 @@ func TestAEOEgressPolicyGuardsEngineEndpoints(t *testing.T) {
 // and that nothing is written for it.
 func TestAEORunPreconditions(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	ctx := context.Background()
 
 	expect := func(step string, wantCode int, wantMessage string) {
@@ -682,23 +682,23 @@ func TestAEORunPreconditions(t *testing.T) {
 		}
 	}
 
-	expect("no profile", http.StatusBadRequest, "configure a GEO/AEO brand profile")
+	expect("no profile", http.StatusUnprocessableEntity, "configure a GEO/AEO brand profile")
 	saveAEOProfile(t, h, admin.AccessToken)
-	expect("no prompts", http.StatusBadRequest, "add at least one active prompt")
+	expect("no prompts", http.StatusUnprocessableEntity, "add at least one active prompt")
 	promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
-	// Requires application.go to map model.ErrNoAEOProviders to 400.
-	expect("no provider", http.StatusBadRequest, "configure at least one answer engine provider")
+	// Requires application.go to map model.ErrNoAEOProviders to 422.
+	expect("no provider", http.StatusUnprocessableEntity, "configure at least one answer engine provider")
 
 	// A stored model override alone does not configure an engine.
 	setAEOProvider(t, h, admin.AccessToken, "openai", map[string]any{"model_override": "gpt-x"})
-	expect("provider without key", http.StatusBadRequest, "configure at least one answer engine provider")
+	expect("provider without key", http.StatusUnprocessableEntity, "configure at least one answer engine provider")
 
 	// An inactive prompt is not asked.
 	if code, body := callAPI(t, h, http.MethodPut, "/api/v1/aeo/prompts/"+itoa(promptID), map[string]any{"is_active": false}, admin.AccessToken); code != http.StatusOK {
 		t.Fatalf("deactivate prompt = %d (%s)", code, body)
 	}
 	setAEOProvider(t, h, admin.AccessToken, "openai", map[string]any{"api_key": "sk"})
-	expect("only inactive prompts", http.StatusBadRequest, "add at least one active prompt")
+	expect("only inactive prompts", http.StatusUnprocessableEntity, "add at least one active prompt")
 
 	dash := aeoDashboard(t, h, admin.AccessToken)
 	if dash.TotalAnswers != 0 || dash.VisibilityPct != 0 || len(dash.Engines) != 0 || len(dash.ShareOfVoice) != 0 || len(dash.Citations) != 0 ||
@@ -711,7 +711,7 @@ func TestAEORunPreconditions(t *testing.T) {
 // sealing of the key, partial updates, clearing, and validation.
 func TestAEOProviderKeysAreEncryptedAndNeverReturned(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	const secret = "sk-ant-PLAINTEXT-secret-123"
 
 	code, body := callAPI(t, h, http.MethodPut, "/api/v1/aeo/providers/Anthropic", map[string]any{
@@ -795,7 +795,7 @@ func TestAEOProviderKeysAreEncryptedAndNeverReturned(t *testing.T) {
 		want    int
 		field   string
 	}{
-		"unsupported engine": {"llama", map[string]any{"api_key": "x"}, badRequest, ""},
+		"unsupported engine": {"llama", map[string]any{"api_key": "x"}, invalid, ""},
 		"unknown field":      {"openai", map[string]any{"api_key": "x", "secret": "y"}, badRequest, ""},
 		"relative base URL":  {"openai", map[string]any{"base_url_override": "/v1"}, invalid, "base_url_override"},
 		"non-http base URL":  {"openai", map[string]any{"base_url_override": "ftp://example.com/v1"}, invalid, "base_url_override"},
@@ -833,7 +833,7 @@ func TestAEOProviderKeyNeedsTheSecuritySalt(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 	setAEOProvider(t, h, admin.AccessToken, "openai", map[string]any{"api_key": "sk", "base_url_override": engine.srv.URL + "/v1"})
@@ -873,20 +873,24 @@ func TestAEOProviderKeyNeedsTheSecuritySalt(t *testing.T) {
 // TestAEOProfileAndPromptValidation covers the profile and prompt endpoints.
 func TestAEOProfileAndPromptValidation(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 
 	code, body := callAPI(t, h, http.MethodGet, "/api/v1/aeo/profile", nil, admin.AccessToken)
 	if code != http.StatusOK || !strings.Contains(string(body), `"profile":null`) {
 		t.Fatalf("empty profile = %d (%s)", code, body)
 	}
-	for name, payload := range map[string]any{
-		"blank brand":          map[string]any{"brand_name": "  "},
-		"unknown field":        map[string]any{"brand_name": "X", "owner": 1},
-		"unsupported engine":   map[string]any{"brand_name": "X", "generation_engine": "llama"},
-		"malformed JSON types": map[string]any{"brand_name": "X", "aliases": "not-a-list"},
+	// A body that cannot be read is 400; a readable one breaking a rule 422.
+	for name, tc := range map[string]struct {
+		payload any
+		want    int
+	}{
+		"blank brand":          {map[string]any{"brand_name": "  "}, http.StatusUnprocessableEntity},
+		"unknown field":        {map[string]any{"brand_name": "X", "owner": 1}, http.StatusBadRequest},
+		"unsupported engine":   {map[string]any{"brand_name": "X", "generation_engine": "llama"}, http.StatusUnprocessableEntity},
+		"malformed JSON types": {map[string]any{"brand_name": "X", "aliases": "not-a-list"}, http.StatusBadRequest},
 	} {
-		if code, body := callAPI(t, h, http.MethodPut, "/api/v1/aeo/profile", payload, admin.AccessToken); code != http.StatusBadRequest {
-			t.Fatalf("profile %s = %d (%s), want 400", name, code, body)
+		if code, body := callAPI(t, h, http.MethodPut, "/api/v1/aeo/profile", tc.payload, admin.AccessToken); code != tc.want {
+			t.Fatalf("profile %s = %d (%s), want %d", name, code, body, tc.want)
 		}
 	}
 	if _, err := a.Tables().SaveAEOProfile(context.Background(), model.AEOProfileInput{BrandName: " "}); !errors.Is(err, model.ErrMissingAEOProfile) {
@@ -948,18 +952,18 @@ func TestAEOAccessPerRole(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 	setAEOProvider(t, h, admin.AccessToken, "custom", map[string]any{"base_url_override": engine.srv.URL + "/v1"})
 
 	tokens := map[string]string{"admin": admin.AccessToken, "anonymous": ""}
 	for _, role := range []string{"sales", "support", "customer"} {
-		u := registerUser(t, h, role+"@aeo.test", role, "Secret!123")
+		u := registerUser(t, h, role+"@aeo.test", role, "Secret!12345")
 		if code, body := callAPI(t, h, http.MethodPatch, "/api/v1/users/"+itoa(u.User.ID)+"/role", map[string]any{"role": role}, admin.AccessToken); code != http.StatusOK {
 			t.Fatalf("assign role %s = %d (%s)", role, code, body)
 		}
-		code, body := callAPI(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"email": role + "@aeo.test", "password": "Secret!123"}, "")
+		code, body := callAPI(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"email": role + "@aeo.test", "password": "Secret!12345"}, "")
 		if code != http.StatusOK {
 			t.Fatalf("login %s = %d (%s)", role, code, body)
 		}
@@ -1011,7 +1015,7 @@ func TestAEORunStatusEndpoint(t *testing.T) {
 	})
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a, engine.srv)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 	setAEOProvider(t, h, admin.AccessToken, "custom", map[string]any{"base_url_override": engine.srv.URL + "/v1"})
@@ -1032,7 +1036,7 @@ func TestAEORunStatusEndpoint(t *testing.T) {
 	if code, _ := callAPI(t, h, http.MethodGet, "/api/v1/aeo/runs/"+itoa(run.ID+50), nil, admin.AccessToken); code != http.StatusNotFound {
 		t.Fatalf("view unknown run = %d, want 404", code)
 	}
-	customer := registerUser(t, h, "viewer@aeo.test", "Viewer", "Secret!123")
+	customer := registerUser(t, h, "viewer@aeo.test", "Viewer", "Secret!12345")
 	if code, _ := callAPI(t, h, http.MethodPatch, "/api/v1/users/"+itoa(customer.User.ID)+"/role", map[string]any{"role": "customer"}, admin.AccessToken); code != http.StatusOK {
 		t.Fatalf("assign customer role = %d", code)
 	}
@@ -1064,7 +1068,7 @@ func useScriptedEngine(a *app.Application, ask func(ctx context.Context, prompt 
 // runs, interruption, and engines that panic or cannot be built.
 func TestAEORunLifecycle(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 	saveAEOProfile(t, h, admin.AccessToken)
 	for i := range 8 {
 		createAEOPrompt(t, h, admin.AccessToken, "Question "+itoa(i)+"?")
@@ -1259,7 +1263,7 @@ func TestAEOReportsDatabaseErrors(t *testing.T) {
 	setup := func(t *testing.T, drop string) env {
 		t.Helper()
 		a, h := newTestApp(t)
-		admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!123")
+		admin := registerUser(t, h, "admin@aeo.test", "Admin", "Secret!12345")
 		saveAEOProfile(t, h, admin.AccessToken)
 		promptID := createAEOPrompt(t, h, admin.AccessToken, "Best agency?")
 		setAEOProvider(t, h, admin.AccessToken, "custom", map[string]any{"base_url_override": "https://llm.example/v1"})

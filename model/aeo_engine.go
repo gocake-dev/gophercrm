@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -37,6 +38,28 @@ var aeoEngineDefaults = map[string]aeoEngineDefault{
 	AEOEngineKimi:       {baseURL: "https://api.moonshot.ai/v1/", model: "moonshot-v1-8k"},
 	AEOEnginePerplexity: {baseURL: "https://api.perplexity.ai/", model: "sonar"},
 	AEOEngineCustom:     {model: "openai/gpt-oss-20b"},
+}
+
+// aeoModelEnvPrefix starts the environment variable that replaces an
+// engine's built-in default model for a deployment: AEO_MODEL_ followed by
+// the engine in capitals (AEO_MODEL_OPENAI, AEO_MODEL_CUSTOM, ...).
+const aeoModelEnvPrefix = "AEO_MODEL_"
+
+// aeoModelMaxLength bounds a model identifier, stored or configured.
+const aeoModelMaxLength = 120
+
+// aeoDefaultModel returns the model an engine is queried with when its
+// provider has no model override: the deployment's AEO_MODEL_<ENGINE> when
+// that is set (and not overlong), the built-in default otherwise. Operators
+// can so follow a vendor's model retirements without a release.
+func aeoDefaultModel(engine string) string {
+	if _, ok := aeoEngineDefaults[engine]; !ok {
+		return ""
+	}
+	if model := strings.TrimSpace(os.Getenv(aeoModelEnvPrefix + strings.ToUpper(engine))); model != "" && len(model) <= aeoModelMaxLength {
+		return model
+	}
+	return aeoEngineDefaults[engine].model
 }
 
 const (

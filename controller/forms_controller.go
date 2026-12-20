@@ -11,7 +11,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // FormsController serves /api/v1/forms via scaffold.NewAPI plus submission logs.
@@ -26,6 +26,7 @@ func NewFormsController(t *model.Tables, policy *authorization.RolePermissionPol
 	s := scaffold.NewAPI(t.WebForms.Table)
 	s.Paginate.Order = []paging.Order{{Field: "WebForms.id", Direction: paging.Desc}}
 	authorization.BindScaffold(s, policy, "forms", "owner_id")
+	strictFields(s)
 	c := &FormsController{Scaffold: s, tables: t}
 	c.Middleware(authorization.RequireAction(policy, "forms.view"), controller.MiddlewareOnly("submissions"))
 	return c
@@ -37,15 +38,17 @@ func (c *FormsController) Submissions(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	rows, err := c.tables.WebForms.Submissions.Find().
-		Where(map[string]any{"FormSubmissions.form_id": form.ID}).
-		OrderBy(map[string]string{"FormSubmissions.id": "DESC"}).
-		Limit(subresourceLimit).
-		All(ctx)
+	window, err := listWindowOf(c.Request())
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{"form_id": form.ID, "submissions": rows})
+	rows, page, err := listPage(ctx, c.tables.WebForms.Submissions.Find().
+		Where(map[string]any{"FormSubmissions.form_id": form.ID}).
+		OrderBy(map[string]string{"FormSubmissions.id": "DESC"}), window)
+	if err != nil {
+		return err
+	}
+	return c.RespondJSON(http.StatusOK, map[string]any{"form_id": form.ID, "submissions": rows, "pagination": page})
 }
 
 // PublicFormsController serves unauthenticated lead/ticket web form capture
@@ -85,7 +88,7 @@ func (c *PublicFormsController) View(ctx context.Context, slug string) error {
 // Submit handles POST /api/v1/public/forms/{slug}/submit. Spam receives the
 // exact same 202 response as real submissions so bots gain no oracle.
 func (c *PublicFormsController) Submit(ctx context.Context, slug string) error {
-	in, err := cakehttp.BindJSON[model.FormSubmitInput](c.Request())
+	in, err := cakehttp.BindJSON[model.FormSubmitInput](c.Request(), cakehttp.WithDisallowUnknownFields())
 	if err != nil {
 		return err
 	}

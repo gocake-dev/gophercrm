@@ -8,8 +8,8 @@ import (
 
 func TestAdminIntegrationsAndDashboardEndToEnd(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@ops.test", "Admin", "Secret!123")
-	staff := registerUser(t, h, "analyst@ops.test", "Analyst", "Secret!123")
+	admin := registerUser(t, h, "admin@ops.test", "Admin", "Secret!12345")
+	staff := registerUser(t, h, "analyst@ops.test", "Analyst", "Secret!12345")
 
 	// 1. Last active admin cannot demote or deactivate themselves (409).
 	if code, _ := callAPI(t, h, http.MethodPatch, "/api/v1/users/"+itoa(admin.User.ID)+"/role", map[string]any{"role": "sales"}, admin.AccessToken); code != http.StatusConflict {

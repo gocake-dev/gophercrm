@@ -8,7 +8,7 @@ security-salt
 
 # Built binaries
 /cake
-/gophercrm-v2
+/gophercrm
 /bin/
 *.test
 *.out

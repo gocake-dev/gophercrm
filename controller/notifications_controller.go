@@ -9,7 +9,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // NotificationsController serves each user's notification inbox via scaffold.NewAPI
@@ -26,6 +26,7 @@ func NewNotificationsController(t *model.Tables, policy *authorization.RolePermi
 	s.Paginate.Order = []paging.Order{{Field: "Notifications.id", Direction: paging.Desc}}
 	s.Filters = []scaffold.Filter{{Field: "is_read"}}
 	authorization.BindScaffold(s, policy, "notifications", "user_id")
+	strictFields(s)
 	return &NotificationsController{Scaffold: s, tables: t}
 }
 

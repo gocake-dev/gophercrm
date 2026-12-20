@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"testing"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 func TestTicketsTasksAndLabelsEndToEnd(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@support.test", "Admin", "Secret!123")
-	custUser := registerUser(t, h, "client@acme.test", "Client User", "Secret!123")
+	admin := registerUser(t, h, "admin@support.test", "Admin", "Secret!12345")
+	custUser := registerUser(t, h, "client@acme.test", "Client User", "Secret!12345")
 
 	// Set custUser role to "customer" (as admin would) and create matching Customer record.
 	u, err := a.Tables().Users.Get(t.Context(), custUser.User.ID)
@@ -18,6 +18,8 @@ func TestTicketsTasksAndLabelsEndToEnd(t *testing.T) {
 		t.Fatalf("get user: %v", err)
 	}
 	u.Role = model.RoleCustomer
+	// The portal links a user to a customer only through a verified email.
+	u.EmailVerified = true
 	if err := a.Tables().Users.SaveOrFail(t.Context(), u); err != nil {
 		t.Fatalf("promote to customer role: %v", err)
 	}

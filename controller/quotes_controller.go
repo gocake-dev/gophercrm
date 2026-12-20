@@ -12,7 +12,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // QuotesController serves /api/v1/quotes via GoCake's scaffold.NewAPI plus
@@ -36,6 +36,7 @@ func NewQuotesController(t *model.Tables, policy *authorization.RolePermissionPo
 		{Field: "title", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "quotes", "owner_id")
+	strictFields(s)
 	c := &QuotesController{Scaffold: s, tables: t}
 	c.Middleware(authorization.RequireAction(policy, "quotes.edit"), controller.MiddlewareOnly("transition"))
 	return c

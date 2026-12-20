@@ -13,7 +13,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // AEOPromptsController serves /api/v1/aeo/prompts via GoCake's scaffold.NewAPI
@@ -34,6 +34,7 @@ func NewAEOPromptsController(t *model.Tables, policy *authorization.RolePermissi
 		{Field: "prompt_text", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "aeo_prompts", "")
+	strictFields(s)
 	c := &AEOPromptsController{Scaffold: s, tables: t}
 	c.Middleware(authorization.RequireAction(policy, "aeo.view"), controller.MiddlewareOnly("answers"))
 	return c
@@ -133,7 +134,7 @@ func (c *AEOController) Profile(ctx context.Context) error {
 		return err
 	}
 	if strings.TrimSpace(in.BrandName) == "" {
-		return cakehttp.NewBadRequestError("brand_name is required")
+		return requiredField("brand_name")
 	}
 	p, err := c.tables.SaveAEOProfile(ctx, model.AEOProfileInput{
 		BrandName:        in.BrandName,

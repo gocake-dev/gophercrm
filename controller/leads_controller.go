@@ -10,7 +10,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // LeadsController serves /api/v1/leads via GoCake's *scaffold.Scaffold[model.Lead]
@@ -31,6 +31,7 @@ func NewLeadsController(t *model.Tables, policy *authorization.RolePermissionPol
 		{Field: "company", Param: "search", Mode: scaffold.FilterSearch},
 	}
 	authorization.BindScaffold(s, policy, "leads", "owner_id")
+	strictFields(s)
 	c := &LeadsController{Scaffold: s, tables: t}
 	c.Middleware(authorization.RequireAction(policy, "leads.convert"), controller.MiddlewareOnly("convert"))
 	return c

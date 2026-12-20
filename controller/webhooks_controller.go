@@ -10,7 +10,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // WebhooksController serves /api/v1/webhooks via scaffold.NewAPI plus secret
@@ -26,6 +26,7 @@ func NewWebhooksController(t *model.Tables, policy *authorization.RolePermission
 	s := scaffold.NewAPI(t.Webhooks.Table)
 	s.Paginate.Order = []paging.Order{{Field: "Webhooks.id", Direction: paging.Desc}}
 	authorization.BindScaffold(s, policy, "webhooks", "owner_id")
+	strictFields(s)
 	c := &WebhooksController{Scaffold: s, tables: t}
 	c.Middleware(authorization.RequireAction(policy, "webhooks.edit"), controller.MiddlewareOnly("rotateSecret", "ping"))
 	c.Middleware(authorization.RequireAction(policy, "webhooks.view"), controller.MiddlewareOnly("deliveries"))
@@ -65,13 +66,15 @@ func (c *WebhooksController) Deliveries(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	rows, err := c.tables.Webhooks.Deliveries.Find().
-		Where(map[string]any{"WebhookDeliveries.webhook_id": w.ID}).
-		OrderBy(map[string]string{"WebhookDeliveries.id": "DESC"}).
-		Limit(subresourceLimit).
-		All(ctx)
+	window, err := listWindowOf(c.Request())
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{"webhook_id": w.ID, "deliveries": rows, "events": model.DomainEvents})
+	rows, page, err := listPage(ctx, c.tables.Webhooks.Deliveries.Find().
+		Where(map[string]any{"WebhookDeliveries.webhook_id": w.ID}).
+		OrderBy(map[string]string{"WebhookDeliveries.id": "DESC"}), window)
+	if err != nil {
+		return err
+	}
+	return c.RespondJSON(http.StatusOK, map[string]any{"webhook_id": w.ID, "deliveries": rows, "events": model.DomainEvents, "pagination": page})
 }

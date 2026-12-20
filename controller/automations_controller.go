@@ -11,7 +11,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // AutomationsController serves /api/v1/automations via scaffold.NewAPI plus
@@ -27,6 +27,7 @@ func NewAutomationsController(t *model.Tables, policy *authorization.RolePermiss
 	s := scaffold.NewAPI(t.Automations.Table)
 	s.Paginate.Order = []paging.Order{{Field: "AutomationRules.id", Direction: paging.Desc}}
 	authorization.BindScaffold(s, policy, "automations", "owner_id")
+	strictFields(s)
 	c := &AutomationsController{Scaffold: s, tables: t}
 	c.Middleware(authorization.RequireAction(policy, "automations.edit"), controller.MiddlewareOnly("execute"))
 	c.Middleware(authorization.RequireAction(policy, "automations.view"), controller.MiddlewareOnly("runs"))
@@ -62,13 +63,15 @@ func (c *AutomationsController) Runs(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	rows, err := c.tables.Automations.Runs.Find().
-		Where(map[string]any{"AutomationRuns.rule_id": rule.ID}).
-		OrderBy(map[string]string{"AutomationRuns.id": "DESC"}).
-		Limit(subresourceLimit).
-		All(ctx)
+	window, err := listWindowOf(c.Request())
 	if err != nil {
 		return err
 	}
-	return c.RespondJSON(http.StatusOK, map[string]any{"rule_id": rule.ID, "runs": rows})
+	rows, page, err := listPage(ctx, c.tables.Automations.Runs.Find().
+		Where(map[string]any{"AutomationRuns.rule_id": rule.ID}).
+		OrderBy(map[string]string{"AutomationRuns.id": "DESC"}), window)
+	if err != nil {
+		return err
+	}
+	return c.RespondJSON(http.StatusOK, map[string]any{"rule_id": rule.ID, "runs": rows, "pagination": page})
 }

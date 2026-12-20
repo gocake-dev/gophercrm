@@ -22,7 +22,7 @@ func NewHealthController() *HealthController {
 func (c *HealthController) Index(_ context.Context) error {
 	return c.RespondJSON(http.StatusOK, map[string]any{
 		"status":  "ok",
-		"service": "gophercrm-v2",
+		"service": "github.com/gocake-dev/gophercrm/v2",
 		"mode":    "headless-json-api",
 	})
 }

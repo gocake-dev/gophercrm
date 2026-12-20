@@ -9,7 +9,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // SettingsController serves /api/v1/settings via scaffold.NewAPI plus Reset.
@@ -25,6 +25,7 @@ func NewSettingsController(t *model.Tables, policy *authorization.RolePermission
 	s.Paginate.Order = []paging.Order{{Field: "Settings.setting_key", Direction: paging.Asc}}
 	s.Filters = []scaffold.Filter{{Field: "category"}}
 	authorization.BindScaffold(s, policy, "settings", "")
+	strictFields(s)
 	return &SettingsController{Scaffold: s, tables: t}
 }
 

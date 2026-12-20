@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // Rules run by themselves when their trigger event happens: every step
@@ -15,8 +15,8 @@ import (
 func TestAutomationRulesRunOnTheirTriggers(t *testing.T) {
 	a, h := newTestApp(t)
 	useLoopbackOutbound(t, a)
-	admin := registerUser(t, h, "admin@rules.test", "Admin", "Secret!123")
-	rep := registerUser(t, h, "rep@rules.test", "Rep", "Secret!123")
+	admin := registerUser(t, h, "admin@rules.test", "Admin", "Secret!12345")
+	rep := registerUser(t, h, "rep@rules.test", "Rep", "Secret!12345")
 	tok := admin.AccessToken
 	uid := itoa(rep.User.ID)
 
@@ -136,7 +136,7 @@ func TestAutomationRulesRunOnTheirTriggers(t *testing.T) {
 // and a rule is validated when it is saved.
 func TestAutomationManualRunsAndValidation(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@manual.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@manual.test", "Admin", "Secret!12345")
 	tok := admin.AccessToken
 	uid := itoa(admin.User.ID)
 	lead := mustCreate(t, h, "/api/v1/leads", "lead", map[string]any{"first_name": "Grace"}, tok)
@@ -163,7 +163,7 @@ func TestAutomationManualRunsAndValidation(t *testing.T) {
 	if code, body = run(map[string]any{"entity_type": "lead", "entity_id": lead}); code != http.StatusOK || !strings.Contains(body, "created task #") {
 		t.Fatalf("live run = %d (%s)", code, body)
 	}
-	if code, body = run(map[string]any{"entity_type": "invoice", "entity_id": 1}); code != http.StatusBadRequest {
+	if code, body = run(map[string]any{"entity_type": "invoice", "entity_id": 1}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown entity type = %d (%s)", code, body)
 	}
 	for _, typ := range []string{"lead", "deal", "ticket"} {
@@ -230,7 +230,7 @@ func TestPublicFormValidationSpamAndTargets(t *testing.T) {
 	a, h := newTestApp(t)
 	recv := newHookReceiver(t)
 	useLoopbackOutbound(t, a, recv.Server)
-	admin := registerUser(t, h, "admin@forms.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@forms.test", "Admin", "Secret!12345")
 	tok := admin.AccessToken
 	mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "Forms", "url": recv.URL, "events_json": `["form.submitted","lead.created","ticket.created"]`}, tok)
 	formID := mustCreate(t, h, "/api/v1/forms", "webForm", map[string]any{
@@ -363,7 +363,7 @@ func TestPublicFormDoubleOptInByEmail(t *testing.T) {
 	mem := useLoopbackOutbound(t, a)
 	a.Tables().Outbound.PublicBaseURL = "https://crm.example.com/"
 	a.Tables().Outbound.MailFrom = "crm@example.com"
-	admin := registerUser(t, h, "admin@optin.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@optin.test", "Admin", "Secret!12345")
 	mustCreate(t, h, "/api/v1/forms", "webForm", map[string]any{
 		"name": "Newsletter", "slug": "news", "double_opt_in": true, "min_submit_seconds": 0,
 		"fields_json": `[{"name":"first_name","label":"Name","type":"text"},{"name":"email","label":"Email","type":"email"}]`,
@@ -416,8 +416,8 @@ func TestPublicFormDoubleOptInByEmail(t *testing.T) {
 // Sub-resources of a record follow the record's own-scope rule.
 func TestSubResourcesFollowOwnerScope(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@scope.test", "Admin", "Secret!123")
-	other := registerUser(t, h, "other@scope.test", "Other", "Secret!123")
+	admin := registerUser(t, h, "admin@scope.test", "Admin", "Secret!12345")
+	other := registerUser(t, h, "other@scope.test", "Other", "Secret!12345")
 	tok := admin.AccessToken
 	code, body := callAPI(t, h, http.MethodPost, "/api/v1/roles", map[string]any{
 		"name":             "integrator",
@@ -457,7 +457,7 @@ func TestRunBackgroundProcessesJobs(t *testing.T) {
 	a, h := newTestApp(t)
 	recv := newHookReceiver(t)
 	useLoopbackOutbound(t, a, recv.Server)
-	admin := registerUser(t, h, "admin@bg.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@bg.test", "Admin", "Secret!12345")
 	mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "BG", "url": recv.URL, "events_json": `["ticket.created"]`}, admin.AccessToken)
 	mustCreate(t, h, "/api/v1/tickets", "ticket", map[string]any{"subject": "Queued"}, admin.AccessToken)
 

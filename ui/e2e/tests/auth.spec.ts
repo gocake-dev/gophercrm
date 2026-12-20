@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, ensureAdmin, loginUI, unique } from '../helpers';
 
 test.describe('Authentication & Session Management', () => {
-  test('first user bootstraps as admin; registration validates inputs and blocks duplicate emails', async ({ page, request }) => {
+  test('registration validates inputs, blocks duplicate emails, and never creates an admin', async ({ page, request }) => {
     await ensureAdmin(request);
     await page.goto('/register');
 
@@ -33,14 +33,13 @@ test.describe('Authentication & Session Management', () => {
     await page.getByRole('button', { name: 'Create Account' }).click();
     await expect(page.getByRole('alert')).toContainText('already exists');
 
-    // Valid subsequent registration joins as sales (never admin)
-    const salesEmail = `${unique('sales')}@e2e.test`;
-    await page.fill('#reg-name', 'Sales Rep');
-    await page.fill('#reg-email', salesEmail);
+    // A valid registration always joins with the unverified customer role (never staff/admin)
+    const customerEmail = `${unique('customer')}@e2e.test`;
+    await page.fill('#reg-name', 'Portal Visitor');
+    await page.fill('#reg-email', customerEmail);
     await page.fill('#reg-password', 'Password!123');
     await page.locator('#reg-password').press('Enter');
-    await expect(page.getByTestId('user-role')).toHaveText('sales');
-    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(page.getByTestId('user-role')).toHaveText('customer');
   });
 
   test('login handles bad password, remember-me, Enter submit, and logout revokes refresh token', async ({ page, request }) => {

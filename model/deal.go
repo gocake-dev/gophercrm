@@ -180,26 +180,81 @@ type PipelineStageBucket struct {
 	Deals  []Deal           `json:"deals"`
 }
 
+// Bounds of the pipeline board and the dashboard: rows are read pipelineBatchSize at a time,
+// and a stage lists at most PipelineStageDealLimit deals (its Count and
+// Totals still cover all of them).
+const (
+	pipelineBatchSize      = 500
+	PipelineStageDealLimit = 200
+)
+
+// PipelineSummary groups the deals q finds by the 5 canonical stages, with
+// each stage's count, totals per currency and first PipelineStageDealLimit
+// deals by id. It reads the deals in batches, so its memory and each of its
+// queries stay bounded however many deals there are.
+func PipelineSummary(ctx context.Context, q *orm.Query[Deal]) ([]PipelineStageBucket, error) {
+	buckets, idx := newPipelineBuckets()
+	err := eachInBatches(ctx, q, "Deals.id", func(d *Deal) int { return d.ID }, func(d *Deal) {
+		addToPipeline(buckets, idx, *d)
+	})
+	return buckets, err
+}
+
+// eachInBatches calls fn for every row q finds, in ascending id order,
+// reading pipelineBatchSize rows at a time (keyset pagination on idColumn)
+// instead of loading the whole result.
+func eachInBatches[E any](ctx context.Context, q *orm.Query[E], idColumn string, id func(*E) int, fn func(*E)) error {
+	lastID := 0
+	for {
+		batch, err := q.Clone().
+			Where(map[string]any{idColumn + " >": lastID}).
+			OrderBy(map[string]string{idColumn: "ASC"}).
+			Limit(pipelineBatchSize).
+			All(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range batch {
+			fn(&batch[i])
+		}
+		if len(batch) < pipelineBatchSize {
+			return nil
+		}
+		lastID = id(&batch[len(batch)-1])
+	}
+}
+
 // BuildPipelineSummary groups deals by the 5 canonical stages with totals per currency.
 func BuildPipelineSummary(deals []Deal) []PipelineStageBucket {
+	buckets, idx := newPipelineBuckets()
+	for _, d := range deals {
+		addToPipeline(buckets, idx, d)
+	}
+	return buckets
+}
+
+func newPipelineBuckets() ([]PipelineStageBucket, map[string]int) {
 	buckets := make([]PipelineStageBucket, len(DealStageOrder))
 	idx := make(map[string]int, len(DealStageOrder))
 	for i, st := range DealStageOrder {
 		idx[st] = i
 		buckets[i] = PipelineStageBucket{Stage: st, Totals: map[string]int64{}, Deals: []Deal{}}
 	}
-	for _, d := range deals {
-		i, ok := idx[d.Stage]
-		if !ok {
-			continue
-		}
-		buckets[i].Count++
-		cur := d.Currency
-		if cur == "" {
-			cur = "USD"
-		}
-		buckets[i].Totals[cur] += d.AmountMinor
+	return buckets, idx
+}
+
+func addToPipeline(buckets []PipelineStageBucket, idx map[string]int, d Deal) {
+	i, ok := idx[d.Stage]
+	if !ok {
+		return
+	}
+	buckets[i].Count++
+	cur := d.Currency
+	if cur == "" {
+		cur = "USD"
+	}
+	buckets[i].Totals[cur] += d.AmountMinor
+	if len(buckets[i].Deals) < PipelineStageDealLimit {
 		buckets[i].Deals = append(buckets[i].Deals, d)
 	}
-	return buckets
 }

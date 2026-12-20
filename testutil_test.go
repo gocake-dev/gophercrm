@@ -21,7 +21,8 @@ import (
 	"github.com/gocake-dev/gocake/jobs"
 	"github.com/gocake-dev/gocake/mailer"
 
-	app "gophercrm-v2"
+	app "github.com/gocake-dev/gophercrm/v2"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 type authPayload struct {
@@ -38,13 +39,48 @@ func newTestApp(t *testing.T) (*app.Application, http.Handler) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "gophercrm_v2.sqlite")
 	t.Setenv("DATABASE_URL", "sqlite:///"+dbPath)
-	t.Setenv("SECURITY_SALT", "gophercrm-v2-test-salt-at-least-32-chars-long")
-	t.Setenv("JWT_SECRET", "gophercrm-v2-jwt-secret-at-least-32-chars-long")
+	setTestSecrets(t)
 	t.Cleanup(func() { datasource.Drop("default") })
 
 	a := app.New()
 	migrate(t, a)
-	return a, cakehttp.NewServer(a, cakehttp.ServerConfig{}, slog.New(slog.DiscardHandler))
+	h := cakehttp.NewServer(a, cakehttp.ServerConfig{}, slog.New(slog.DiscardHandler))
+	testApps.Store(http.Handler(h), a)
+	t.Cleanup(func() { testApps.Delete(http.Handler(h)) })
+	return a, h
+}
+
+// Secrets of the test processes: random, and long enough for production
+// mode, which the tests run in (DEBUG is not set).
+const (
+	testSecuritySalt = "gophercrm-test-security-salt-for-unit-tests-only"
+	testJWTSecret    = "gophercrm-test-jwt-secret-for-unit-tests-only"
+)
+
+func setTestSecrets(t *testing.T) {
+	t.Helper()
+	t.Setenv("DEBUG", "false")
+	t.Setenv("SECURITY_SALT", testSecuritySalt)
+	t.Setenv("JWT_SECRET", testJWTSecret)
+}
+
+// testApps maps the handler of newTestApp to its application.
+var testApps sync.Map
+
+// createAdmin creates an administrator the way `cake admin create` does
+// and logs in as it.
+func createAdmin(t *testing.T, a *app.Application, h http.Handler, email, name, password string) authPayload {
+	t.Helper()
+	if _, err := a.Auth().CreateAdmin(context.Background(), name, email, password); err != nil {
+		t.Fatalf("create admin %s: %v", email, err)
+	}
+	code, body := callAPI(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"email": email, "password": password}, "")
+	if code != http.StatusOK {
+		t.Fatalf("login %s = %d (%s)", email, code, body)
+	}
+	var out authPayload
+	mustDecode(t, body, &out)
+	return out
 }
 
 // migrate runs the pending migrations and leaves a bootstrapped.
@@ -82,8 +118,31 @@ func callAPI(t *testing.T, h http.Handler, method, target string, payload any, t
 	return rec.Code, rec.Body.Bytes()
 }
 
+// registerUser adds a verified user to the application of h (from newTestApp):
+// the first one as an administrator (`cake admin create`), and subsequent
+// users as admin-created sales staff, then logs in and returns the tokens.
 func registerUser(t *testing.T, h http.Handler, email, name, password string) authPayload {
 	t.Helper()
+	if v, ok := testApps.Load(h); ok {
+		a := v.(*app.Application)
+		n, err := a.Tables().Users.Find().Count(context.Background())
+		if err != nil {
+			t.Fatalf("count users: %v", err)
+		}
+		if n == 0 {
+			return createAdmin(t, a, h, email, name, password)
+		}
+		if _, err := a.Auth().CreateUser(context.Background(), 0, name, email, password, model.RoleSales); err != nil {
+			t.Fatalf("create sales user %s: %v", email, err)
+		}
+		code, body := callAPI(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"email": email, "password": password}, "")
+		if code != http.StatusOK {
+			t.Fatalf("login %s = %d (%s)", email, code, body)
+		}
+		var out authPayload
+		mustDecode(t, body, &out)
+		return out
+	}
 	code, body := callAPI(t, h, http.MethodPost, "/api/v1/auth/register", map[string]any{
 		"email":    email,
 		"name":     name,
@@ -225,8 +284,7 @@ func jsonBody(payload any) (string, error) {
 func bootstrapError(t *testing.T) error {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "sqlite:///"+filepath.Join(t.TempDir(), "boot.sqlite"))
-	t.Setenv("SECURITY_SALT", "gophercrm-v2-test-salt-at-least-32-chars-long")
-	t.Setenv("JWT_SECRET", "gophercrm-v2-jwt-secret-at-least-32-chars-long")
+	setTestSecrets(t)
 	datasource.Drop("default")
 	t.Cleanup(func() { datasource.Drop("default") })
 	return app.New().Bootstrap(context.Background())

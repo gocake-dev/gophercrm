@@ -8,7 +8,7 @@ import (
 	"github.com/gocake-dev/gocake/cakehttp"
 	"github.com/gocake-dev/gocake/controller"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // AuthController exposes GopherCRM 2.0's headless JWT + refresh-token endpoints
@@ -44,8 +44,13 @@ type refreshPayload struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// Register handles POST /api/v1/auth/register.
+// Register handles POST /api/v1/auth/register: 403 unless public
+// registration is enabled (ALLOW_PUBLIC_REGISTRATION=true), and then only
+// ever a non-admin account.
 func (c *AuthController) Register(ctx context.Context) error {
+	if !c.auth.PublicRegistrationAllowed() {
+		return model.ErrRegistrationDisabled
+	}
 	in, err := cakehttp.BindJSON[registerPayload](c.Request(), cakehttp.WithDisallowUnknownFields())
 	if err != nil {
 		return err

@@ -8,7 +8,7 @@ import (
 
 func TestWebFormsAndAutomationsEndToEnd(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@auto.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@auto.test", "Admin", "Secret!12345")
 
 	// 1. Create a lead-capture form with time trap + double opt-in.
 	code, body := callAPI(t, h, http.MethodPost, "/api/v1/forms", map[string]any{

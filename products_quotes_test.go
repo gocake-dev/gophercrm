@@ -7,8 +7,8 @@ import (
 
 func TestProductsAndQuotesWorkflowEndToEnd(t *testing.T) {
 	_, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@quotes.test", "Admin", "Secret!123")
-	sales := registerUser(t, h, "sales@quotes.test", "Sales", "Secret!123")
+	admin := registerUser(t, h, "admin@quotes.test", "Admin", "Secret!12345")
+	sales := registerUser(t, h, "sales@quotes.test", "Sales", "Secret!12345")
 
 	// 1. Admin creates product; sales cannot create product (403) but can view it.
 	code, body := callAPI(t, h, http.MethodPost, "/api/v1/products", map[string]any{
@@ -87,9 +87,9 @@ func TestProductsAndQuotesWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected computed totals: %+v", linesResp)
 	}
 
-	// 3. Invalid transition draft -> accepted rejected (400); draft -> sent succeeds.
-	if code, _ := callAPI(t, h, http.MethodPost, "/api/v1/quotes/"+itoa(quoteResp.Quote.ID)+"/transition", map[string]any{"status": "accepted"}, sales.AccessToken); code != http.StatusBadRequest {
-		t.Fatalf("draft->accepted = %d, want 400", code)
+	// 3. Invalid transition draft -> accepted rejected (422); draft -> sent succeeds.
+	if code, _ := callAPI(t, h, http.MethodPost, "/api/v1/quotes/"+itoa(quoteResp.Quote.ID)+"/transition", map[string]any{"status": "accepted"}, sales.AccessToken); code != http.StatusUnprocessableEntity {
+		t.Fatalf("draft->accepted = %d, want 422", code)
 	}
 	if code, body := callAPI(t, h, http.MethodPost, "/api/v1/quotes/"+itoa(quoteResp.Quote.ID)+"/transition", map[string]any{"status": "sent"}, sales.AccessToken); code != http.StatusOK {
 		t.Fatalf("draft->sent = %d (%s)", code, body)
@@ -109,8 +109,8 @@ func TestProductsAndQuotesWorkflowEndToEnd(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("public accept quote = %d (%s)", code, body)
 	}
-	// Second respond on accepted quote rejected (400).
-	if code, _ := callAPI(t, h, http.MethodPost, "/api/v1/public/quotes/"+quoteResp.Quote.PublicToken+"/respond", map[string]any{"decision": "rejected"}, ""); code != http.StatusBadRequest {
-		t.Fatalf("re-respond accepted quote = %d, want 400", code)
+	// Second respond on accepted quote rejected (422).
+	if code, _ := callAPI(t, h, http.MethodPost, "/api/v1/public/quotes/"+quoteResp.Quote.PublicToken+"/respond", map[string]any{"decision": "rejected"}, ""); code != http.StatusUnprocessableEntity {
+		t.Fatalf("re-respond accepted quote = %d, want 422", code)
 	}
 }

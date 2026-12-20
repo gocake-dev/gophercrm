@@ -9,8 +9,8 @@ func TestCompaniesAndDealsPipelineEndToEnd(t *testing.T) {
 	a, runner := newTestApp(t)
 
 	// Bootstrap admin + sales user
-	adminAuth := registerUser(t, runner, "admin@crm.test", "Admin", "Secret!123")
-	salesAuth := registerUser(t, runner, "sales@crm.test", "Sales", "Secret!123")
+	adminAuth := registerUser(t, runner, "admin@crm.test", "Admin", "Secret!12345")
+	salesAuth := registerUser(t, runner, "sales@crm.test", "Sales", "Secret!12345")
 
 	// 1. Company domain normalization & uniqueness
 	code, body := callAPI(t, runner, http.MethodPost, "/api/v1/companies", map[string]any{

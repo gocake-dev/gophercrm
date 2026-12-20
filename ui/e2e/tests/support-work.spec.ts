@@ -14,15 +14,11 @@ test.describe('Support Tickets, Internal Notes, Tasks & Labels', () => {
     expect(custCreate.status()).toBe(201);
     const { customer } = await custCreate.json();
 
-    const userReg = await request.post('/api/v1/auth/register', {
-      data: { name: 'Portal User', email: custEmail, password: 'Password!123' },
+    const userReg = await request.post('/api/v1/users', {
+      headers: { Authorization: `Bearer ${admin.token}` },
+      data: { name: 'Portal User', email: custEmail, password: 'Password!123', role: 'customer' },
     });
     expect(userReg.status()).toBe(201);
-    const { user } = await userReg.json();
-    await request.patch(`/api/v1/users/${user.id}/role`, {
-      headers: { Authorization: `Bearer ${admin.token}` },
-      data: { role: 'customer' },
-    });
 
     // Admin creates ticket and posts both public reply and internal note
     await loginUI(page);

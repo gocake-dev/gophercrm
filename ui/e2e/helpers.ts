@@ -4,19 +4,17 @@ import { APIRequestContext, expect, Page } from '@playwright/test';
 export const ADMIN_EMAIL = 'admin@e2e.test';
 export const ADMIN_PASSWORD = 'Password!123';
 
+/**
+ * Signs in as the administrator start-backend.sh creates with
+ * `admin create`: nobody becomes admin by registering.
+ */
 export async function ensureAdmin(request: APIRequestContext): Promise<{ token: string; userId: number }> {
   const login = await request.post('/api/v1/auth/login', {
     data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
   });
-  if (login.ok()) {
-    const body = await login.json();
-    return { token: body.access_token, userId: body.user.id };
-  }
-  const reg = await request.post('/api/v1/auth/register', {
-    data: { name: 'E2E Admin', email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-  });
-  expect(reg.status()).toBe(201);
-  const body = await reg.json();
+  expect(login.status()).toBe(200);
+  const body = await login.json();
+  expect(body.user.role).toBe('admin');
   return { token: body.access_token, userId: body.user.id };
 }
 

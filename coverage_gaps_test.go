@@ -10,10 +10,10 @@ import (
 // user can neither see nor revoke another user's key.
 func TestAPIKeyListRevokeAndOwnership(t *testing.T) {
 	_, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@keys.test", "Admin", "Secret!123")
-	other := registerUser(t, h, "other@keys.test", "Other", "Secret!123")
+	admin := registerUser(t, h, "admin@keys.test", "Admin", "Secret!12345")
+	other := registerUser(t, h, "other@keys.test", "Other", "Secret!12345")
 
-	if code, body := callAPI(t, h, http.MethodPost, "/api/v1/api-keys", map[string]any{"name": ""}, admin.AccessToken); code != http.StatusBadRequest {
+	if code, body := callAPI(t, h, http.MethodPost, "/api/v1/api-keys", map[string]any{"name": ""}, admin.AccessToken); code != http.StatusUnprocessableEntity {
 		t.Fatalf("unnamed key = %d (%s)", code, body)
 	}
 	if code, body := callAPI(t, h, http.MethodPost, "/api/v1/api-keys", map[string]any{"name": "x", "scope": "all"}, admin.AccessToken); code != http.StatusBadRequest {
@@ -62,7 +62,7 @@ func TestAPIKeyListRevokeAndOwnership(t *testing.T) {
 // were set, and both answer 404 for a record that does not exist.
 func TestTaskLabelsAndQuoteLinesReadBack(t *testing.T) {
 	_, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@sub.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@sub.test", "Admin", "Secret!12345")
 	tok := admin.AccessToken
 
 	task := mustCreate(t, h, "/api/v1/tasks", "task", map[string]any{"title": "Label me"}, tok)
@@ -141,7 +141,7 @@ func TestOutboundSettingsFromEnvironment(t *testing.T) {
 // WebhookEventsAsJSON migration, so those webhooks subscribe again.
 func TestLegacyWebhookEventListsAreMigrated(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@legacy.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@legacy.test", "Admin", "Secret!12345")
 	id := mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "Old", "url": "https://example.com/h"}, admin.AccessToken)
 	conn, err := a.Tables().Users.Connection()
 	if err != nil {

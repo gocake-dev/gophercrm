@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 func signature(secret string, body []byte) string {
@@ -26,7 +26,7 @@ func TestWebhooksDeliverDomainEvents(t *testing.T) {
 	a, h := newTestApp(t)
 	all, some := newHookReceiver(t), newHookReceiver(t)
 	useLoopbackOutbound(t, a, all.Server, some.Server)
-	admin := registerUser(t, h, "admin@hooks.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@hooks.test", "Admin", "Secret!12345")
 	tok := admin.AccessToken
 
 	allID := mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "Everything", "url": all.URL}, tok)
@@ -117,7 +117,7 @@ func TestWebhookFailureIsRecordedAndRetried(t *testing.T) {
 	a, h := newTestApp(t)
 	recv := newHookReceiver(t)
 	useLoopbackOutbound(t, a, recv.Server)
-	admin := registerUser(t, h, "admin@retry.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@retry.test", "Admin", "Secret!12345")
 	hookID := mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "Flaky", "url": recv.URL, "events_json": `["ticket.created"]`}, admin.AccessToken)
 
 	recv.setStatus(http.StatusInternalServerError)
@@ -162,7 +162,7 @@ func TestWebhookFailureIsRecordedAndRetried(t *testing.T) {
 func TestWebhookPingRotationAndEgressGuard(t *testing.T) {
 	a, h := newTestApp(t)
 	recv := newHookReceiver(t)
-	admin := registerUser(t, h, "admin@ping.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@ping.test", "Admin", "Secret!12345")
 	tok := admin.AccessToken
 	hookID := mustCreate(t, h, "/api/v1/webhooks", "webhook", map[string]any{"name": "Local", "url": recv.URL}, tok)
 	ping := func() model.WebhookDelivery {
@@ -235,7 +235,7 @@ func TestWebhookPingRotationAndEgressGuard(t *testing.T) {
 
 func TestInactiveWebhookDeliveryDropped(t *testing.T) {
 	a, h := newTestApp(t)
-	admin := registerUser(t, h, "admin@hooks-inactive.test", "Admin", "Secret!123")
+	admin := registerUser(t, h, "admin@hooks-inactive.test", "Admin", "Secret!12345")
 	tok := admin.AccessToken
 	recv := newHookReceiver(t)
 	useLoopbackOutbound(t, a, recv.Server)

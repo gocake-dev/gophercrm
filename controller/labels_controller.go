@@ -6,7 +6,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // LabelsController serves /api/v1/labels via GoCake's scaffold.NewAPI.
@@ -21,5 +21,6 @@ func NewLabelsController(t *model.Tables, policy *authorization.RolePermissionPo
 	s.Paginate.Order = []paging.Order{{Field: "Labels.name", Direction: paging.Asc}}
 	s.Filters = []scaffold.Filter{{Field: "name", Param: "search", Mode: scaffold.FilterSearch}}
 	authorization.BindScaffold(s, policy, "labels", "")
+	strictFields(s)
 	return &LabelsController{Scaffold: s}
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/gocake-dev/gocake/authentication"
 	"github.com/gocake-dev/gocake/authorization"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // DashboardController serves GET /api/v1/dashboard with RBAC-scoped CRM KPIs.

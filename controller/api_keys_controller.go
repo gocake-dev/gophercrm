@@ -2,14 +2,17 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gocake-dev/gocake/authentication"
 	"github.com/gocake-dev/gocake/authorization"
 	"github.com/gocake-dev/gocake/cakehttp"
+	"github.com/gocake-dev/gocake/validation"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // APIKeysController exposes per-user revocable API key management backed by
@@ -27,9 +30,17 @@ func NewAPIKeysController(auth *model.AuthService) *APIKeysController {
 }
 
 type createAPIKeyPayload struct {
-	Name      string `json:"name"`
-	ExpiresIn int    `json:"expires_in_days"`
+	Name string `json:"name"`
+	// ExpiresIn is the lifetime in days, 1 to maxAPIKeyDays; a key without
+	// it lives maxAPIKeyDays.
+	ExpiresIn *int `json:"expires_in_days"`
 }
+
+// maxAPIKeyDays is the longest lifetime an API key can be given, and the
+// one it gets by default: GoCake's JWTFlow.IssueAPIKey accepts up to 365
+// days and silently gives anything else 365, so a longer or absent lifetime
+// is never promised here.
+const maxAPIKeyDays = 365
 
 // Index handles GET /api/v1/api-keys.
 func (c *APIKeysController) Index(ctx context.Context) error {
@@ -48,11 +59,21 @@ func (c *APIKeysController) Add(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if in.Name == "" {
-		return cakehttp.NewBadRequestError("name is required")
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return requiredField("name")
 	}
-	ttl := time.Duration(in.ExpiresIn) * 24 * time.Hour
-	raw, rec, err := c.auth.IssueAPIKey(ctx, user.ID, in.Name, ttl)
+	if len(name) > 120 {
+		return validation.NewFieldError("name", "maxLength", "name must be at most 120 characters")
+	}
+	ttl := maxAPIKeyDays * 24 * time.Hour
+	if in.ExpiresIn != nil {
+		if *in.ExpiresIn < 1 || *in.ExpiresIn > maxAPIKeyDays {
+			return validation.NewFieldError("expires_in_days", "range", fmt.Sprintf("expires_in_days must be from 1 to %d", maxAPIKeyDays))
+		}
+		ttl = time.Duration(*in.ExpiresIn) * 24 * time.Hour
+	}
+	raw, rec, err := c.auth.IssueAPIKey(ctx, user.ID, name, ttl)
 	if err != nil {
 		return err
 	}

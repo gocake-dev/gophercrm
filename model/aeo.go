@@ -89,13 +89,14 @@ type AEOProvider struct {
 	UpdatedAt       time.Time `json:"updated_at" orm:"updated_at"`
 }
 
-// Model returns the model the engine is queried with: the override when set,
-// the engine's default otherwise.
+// Model returns the model the engine is queried with: the provider's
+// override when set, else the deployment's AEO_MODEL_<ENGINE>, else the
+// engine's built-in default.
 func (p *AEOProvider) Model() string {
 	if p.ModelOverride != "" {
 		return p.ModelOverride
 	}
-	return aeoEngineDefaults[p.Engine].model
+	return aeoDefaultModel(p.Engine)
 }
 
 // AEOProviderStatus is the API view of one supported engine. It reports whether
@@ -117,7 +118,7 @@ func (p *AEOProvider) Status() AEOProviderStatus {
 		IsConfigured:    p.IsConfigured,
 		HasAPIKey:       p.EncryptedAPIKey != "",
 		Model:           p.Model(),
-		DefaultModel:    aeoEngineDefaults[p.Engine].model,
+		DefaultModel:    aeoDefaultModel(p.Engine),
 		ModelOverride:   p.ModelOverride,
 		BaseURLOverride: p.BaseURLOverride,
 	}
@@ -322,7 +323,7 @@ func (t *Tables) UpsertAEOProvider(ctx context.Context, engine string, in AEOPro
 	}
 	if in.ModelOverride != nil {
 		provider.ModelOverride = strings.TrimSpace(*in.ModelOverride)
-		if len(provider.ModelOverride) > 120 {
+		if len(provider.ModelOverride) > aeoModelMaxLength {
 			return nil, validation.NewFieldError("model_override", "maxLength", "is longer than 120 characters")
 		}
 	}

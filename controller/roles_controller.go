@@ -6,7 +6,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource/paging"
 	"github.com/gocake-dev/gocake/scaffold"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // RolesController serves /api/v1/roles via GoCake's scaffold.NewAPI for admin-defined custom roles.
@@ -20,5 +20,6 @@ func NewRolesController(t *model.Tables, policy *authorization.RolePermissionPol
 	s := scaffold.NewAPI(t.CustomRoles)
 	s.Paginate.Order = []paging.Order{{Field: "CustomRoles.name", Direction: paging.Asc}}
 	authorization.BindScaffold(s, policy, "roles", "")
+	strictFields(s)
 	return &RolesController{Scaffold: s}
 }

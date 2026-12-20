@@ -17,7 +17,7 @@ import (
 	"github.com/gocake-dev/gocake/datasource"
 	"github.com/gocake-dev/gocake/orm"
 
-	app "gophercrm-v2"
+	app "github.com/gocake-dev/gophercrm/v2"
 )
 
 func doJSON(t *testing.T, h http.Handler, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -55,8 +55,8 @@ func decodeMap(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 func TestHeadlessGopherCRMAuthRBACAndConversionEndToEnd(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "gophercrm_v2.sqlite")
 	t.Setenv("DATABASE_URL", "sqlite:///"+dbPath)
-	t.Setenv("SECURITY_SALT", "gophercrm-v2-test-salt-at-least-32-chars-long")
-	t.Setenv("JWT_SECRET", "gophercrm-v2-jwt-secret-at-least-32-chars-long")
+	setTestSecrets(t)
+	t.Setenv("ALLOW_PUBLIC_REGISTRATION", "true")
 	t.Cleanup(func() { datasource.Drop("default") })
 
 	a := app.New()
@@ -96,31 +96,29 @@ func TestHeadlessGopherCRMAuthRBACAndConversionEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 3. Register first user (auto-admin), second & third users (sales); block forged role field.
+	// 3. The administrator comes from `cake admin create`; registered users
+	// are sales; a forged role field is refused.
 	forgedRole := doJSON(t, h, http.MethodPost, "/api/v1/auth/register",
 		`{"email":"bad@example.com","name":"Bad","password":"Password123!","role":"admin"}`, nil)
 	if forgedRole.Code != http.StatusBadRequest {
 		t.Fatalf("register with unknown role field = %d, want 400 (%s)", forgedRole.Code, forgedRole.Body.String())
 	}
 
-	regAdmin := doJSON(t, h, http.MethodPost, "/api/v1/auth/register",
-		`{"email":"admin@example.com","name":"Admin User","password":"Password123!"}`, nil)
-	if regAdmin.Code != http.StatusCreated {
-		t.Fatalf("register admin = %d %s", regAdmin.Code, regAdmin.Body.String())
+	adminAuth := createAdmin(t, a, h, "admin@example.com", "Admin User", "Password123!")
+	if adminAuth.User.Role != "admin" {
+		t.Fatalf("created admin has role %q", adminAuth.User.Role)
 	}
-	if strings.Contains(regAdmin.Body.String(), "password_hash") || strings.Contains(regAdmin.Body.String(), "token_version") {
-		t.Fatalf("sensitive auth fields leaked in response: %s", regAdmin.Body.String())
-	}
-	adminAuth := decodeMap(t, regAdmin)
-	if adminAuth["user"].(map[string]any)["role"] != "admin" {
-		t.Fatalf("first user must be admin, got %+v", adminAuth["user"])
-	}
-	adminToken := adminAuth["access_token"].(string)
+	adminToken := adminAuth.AccessToken
 
-	regSales1 := doJSON(t, h, http.MethodPost, "/api/v1/auth/register",
-		`{"email":"sales1@example.com","name":"Sales One","password":"Password123!"}`, nil)
-	if regSales1.Code != http.StatusCreated {
-		t.Fatalf("register sales1 = %d %s", regSales1.Code, regSales1.Body.String())
+	if code, body := callAPI(t, h, http.MethodPost, "/api/v1/users", map[string]any{
+		"email": "sales1@example.com", "name": "Sales One", "password": "Password123!", "role": "sales",
+	}, adminToken); code != http.StatusCreated {
+		t.Fatalf("create sales1 = %d %s", code, body)
+	}
+	regSales1 := doJSON(t, h, http.MethodPost, "/api/v1/auth/login",
+		`{"email":"sales1@example.com","password":"Password123!"}`, nil)
+	if regSales1.Code != http.StatusOK {
+		t.Fatalf("login sales1 = %d %s", regSales1.Code, regSales1.Body.String())
 	}
 	sales1Auth := decodeMap(t, regSales1)
 	if sales1Auth["user"].(map[string]any)["role"] != "sales" {
@@ -129,10 +127,15 @@ func TestHeadlessGopherCRMAuthRBACAndConversionEndToEnd(t *testing.T) {
 	sales1Token := sales1Auth["access_token"].(string)
 	sales1Refresh1 := sales1Auth["refresh_token"].(string)
 
-	regSales2 := doJSON(t, h, http.MethodPost, "/api/v1/auth/register",
-		`{"email":"sales2@example.com","name":"Sales Two","password":"Password123!"}`, nil)
-	if regSales2.Code != http.StatusCreated {
-		t.Fatalf("register sales2 = %d %s", regSales2.Code, regSales2.Body.String())
+	if code, body := callAPI(t, h, http.MethodPost, "/api/v1/users", map[string]any{
+		"email": "sales2@example.com", "name": "Sales Two", "password": "Password123!", "role": "sales",
+	}, adminToken); code != http.StatusCreated {
+		t.Fatalf("create sales2 = %d %s", code, body)
+	}
+	regSales2 := doJSON(t, h, http.MethodPost, "/api/v1/auth/login",
+		`{"email":"sales2@example.com","password":"Password123!"}`, nil)
+	if regSales2.Code != http.StatusOK {
+		t.Fatalf("login sales2 = %d %s", regSales2.Code, regSales2.Body.String())
 	}
 	sales2Token := decodeMap(t, regSales2)["access_token"].(string)
 

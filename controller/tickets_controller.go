@@ -14,7 +14,7 @@ import (
 	"github.com/gocake-dev/gocake/scaffold"
 	"github.com/gocake-dev/gocake/validation"
 
-	"gophercrm-v2/model"
+	"github.com/gocake-dev/gophercrm/v2/model"
 )
 
 // TicketsController serves /api/v1/tickets via GoCake's scaffold.NewAPI with
@@ -42,7 +42,7 @@ func NewTicketsController(t *model.Tables, policy *authorization.RolePermissionP
 			return false, nil
 		}
 		if u.Role == model.RoleCustomer {
-			cust, err := t.Customers.Find().Where(map[string]any{"Customers.email": u.Email}).First(ctx)
+			cust, err := portalCustomer(ctx, t, u)
 			if err != nil || cust == nil || tk.CustomerID == nil {
 				return false, err
 			}
@@ -52,6 +52,7 @@ func NewTicketsController(t *model.Tables, policy *authorization.RolePermissionP
 	}
 
 	authorization.BindScaffold(s, policy, "tickets", "assigned_to_id", authorization.WithCustomScope(customerScope))
+	strictFields(s)
 
 	// Override index scoping for customer-role portal users so they see only their own customer's tickets.
 	baseScope := s.ScopeQuery
@@ -60,7 +61,7 @@ func NewTicketsController(t *model.Tables, policy *authorization.RolePermissionP
 			Request() *cakehttp.ServerRequest
 		}); ok {
 			if u, ok := authentication.IdentityEntity[model.User](rh.Request()); ok && u.Role == model.RoleCustomer {
-				cust, err := t.Customers.Find().Where(map[string]any{"Customers.email": u.Email}).First(ctx)
+				cust, err := portalCustomer(ctx, t, u)
 				if err != nil {
 					return nil, err
 				}
@@ -93,6 +94,18 @@ func NewTicketsController(t *model.Tables, policy *authorization.RolePermissionP
 	return &TicketsController{Scaffold: s, tables: t}
 }
 
+// portalCustomer returns the CRM customer a customer-role user speaks for:
+// the one with the user's email, and only when that email is verified. An
+// unverified account (public self-registration) has merely claimed the
+// address, so it gets nil: no customer, and none of that customer's tickets
+// or comments.
+func portalCustomer(ctx context.Context, t *model.Tables, u *model.User) (*model.Customer, error) {
+	if u == nil || !u.EmailVerified || u.Email == "" {
+		return nil, nil
+	}
+	return t.Customers.Find().Where(map[string]any{"Customers.email": u.Email}).First(ctx)
+}
+
 type commentPayload struct {
 	Body       string `json:"body"`
 	IsInternal bool   `json:"is_internal"`
@@ -117,11 +130,15 @@ func (c *TicketsController) Comments(ctx context.Context, id int) error {
 		if user.Role == model.RoleCustomer {
 			q = q.Where(map[string]any{"TicketComments.is_internal": false})
 		}
-		rows, err := q.All(ctx)
+		window, err := listWindowOf(c.Request())
 		if err != nil {
 			return err
 		}
-		return c.RespondJSON(http.StatusOK, map[string]any{"ticket_id": tk.ID, "comments": rows})
+		rows, page, err := listPage(ctx, q, window)
+		if err != nil {
+			return err
+		}
+		return c.RespondJSON(http.StatusOK, map[string]any{"ticket_id": tk.ID, "comments": rows, "pagination": page})
 	}
 
 	in, err := cakehttp.BindJSON[commentPayload](c.Request(), cakehttp.WithDisallowUnknownFields())

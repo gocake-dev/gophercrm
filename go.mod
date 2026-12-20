@@ -1,12 +1,15 @@
-module gophercrm-v2
+module github.com/gocake-dev/gophercrm/v2
 
 go 1.27.0
 
-require github.com/gocake-dev/gocake v0.3.0
+require (
+	github.com/anthropics/anthropic-sdk-go v1.62.0
+	github.com/gocake-dev/gocake v0.3.0
+	github.com/openai/openai-go/v3 v3.50.0
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
-	github.com/anthropics/anthropic-sdk-go v1.62.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect
@@ -23,7 +26,6 @@ require (
 	github.com/leonelquinteros/gotext v1.8.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/openai/openai-go/v3 v3.50.0 // indirect
 	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
 	github.com/redis/go-redis/v9 v9.24.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
