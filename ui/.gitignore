@@ -1,0 +1,15 @@
+node_modules/
+dist/
+storybook-static/
+test-results/
+playwright-report/
+blob-report/
+tmp/
+*.sqlite*
+security-salt
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
