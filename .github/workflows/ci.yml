@@ -114,6 +114,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Pre-warm Go backend build cache
+        run: go build -o /dev/null ./cmd/cake
       - name: Install, build, Storybook, browser tests
         working-directory: ui
         run: |

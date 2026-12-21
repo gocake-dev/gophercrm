@@ -29,7 +29,7 @@ export default defineConfig({
       command: `bash ./e2e/start-backend.sh ${apiPort}`,
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
       reuseExistingServer: false,
-      timeout: 60_000,
+      timeout: 180_000,
       stdout: 'pipe',
       stderr: 'pipe',
     },
