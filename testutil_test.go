@@ -2,17 +2,28 @@ package app_test
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/gocake-dev/gocake/cakehttp"
 	"github.com/gocake-dev/gocake/console"
@@ -37,8 +48,13 @@ type authPayload struct {
 
 func newTestApp(t *testing.T) (*app.Application, http.Handler) {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "gophercrm_v2.sqlite")
-	t.Setenv("DATABASE_URL", "sqlite:///"+dbPath)
+	return newTestAppOn(t, newTestDB(t, defaultTestDialect(t)))
+}
+
+// newTestAppOn builds a migrated application on the database dsn names.
+func newTestAppOn(t *testing.T, dsn string) (*app.Application, http.Handler) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", dsn)
 	setTestSecrets(t)
 	t.Cleanup(func() { datasource.Drop("default") })
 
@@ -48,6 +64,178 @@ func newTestApp(t *testing.T) (*app.Application, http.Handler) {
 	testApps.Store(http.Handler(h), a)
 	t.Cleanup(func() { testApps.Delete(http.Handler(h)) })
 	return a, h
+}
+
+// The database dialects the tests can run on. SQLite is always active;
+// PostgreSQL and MySQL/MariaDB join when the URL of a test server is set
+// (scheme://user:password@host:port, without a database name).
+const (
+	dialectSQLite   = "sqlite"
+	dialectPostgres = "postgres"
+	dialectMySQL    = "mysql"
+
+	envTestPostgresURL = "GOCAKE_TEST_POSTGRES_URL"
+	envTestMySQLURL    = "GOCAKE_TEST_MYSQL_URL"
+	envTestDialect     = "GOPHERCRM_TEST_DIALECT"
+)
+
+// defaultTestDialect is the dialect of newTestApp, the application every
+// test other than the multi-database one runs on: SQLite, or the one
+// GOPHERCRM_TEST_DIALECT names (postgres or mysql, with its server URL set)
+// to run the whole suite on that database.
+func defaultTestDialect(t *testing.T) string {
+	t.Helper()
+	switch d := strings.ToLower(strings.TrimSpace(os.Getenv(envTestDialect))); d {
+	case "", dialectSQLite:
+		return dialectSQLite
+	case dialectPostgres, dialectMySQL:
+		return d
+	default:
+		t.Fatalf("%s=%q: want sqlite, postgres or mysql", envTestDialect, d)
+		return ""
+	}
+}
+
+// activeDialects returns the dialects enabled in the current environment.
+func activeDialects() []string {
+	dialects := []string{dialectSQLite}
+	if strings.TrimSpace(os.Getenv(envTestPostgresURL)) != "" {
+		dialects = append(dialects, dialectPostgres)
+	}
+	if strings.TrimSpace(os.Getenv(envTestMySQLURL)) != "" {
+		dialects = append(dialects, dialectMySQL)
+	}
+	return dialects
+}
+
+// runOnEveryDB runs fn as a subtest per active dialect, each on a fresh,
+// migrated application with its own isolated database.
+func runOnEveryDB(t *testing.T, fn func(t *testing.T, dialect string, a *app.Application, h http.Handler)) {
+	t.Helper()
+	for _, dialect := range activeDialects() {
+		t.Run(dialect, func(t *testing.T) {
+			a, h := newTestAppOn(t, newTestDB(t, dialect))
+			fn(t, dialect, a, h)
+		})
+	}
+}
+
+// newTestDB provisions an isolated database for dialect and returns its
+// DSN. A SQLite database is a file in the test's temporary folder; on a
+// server a database named gocake_gophercrm_<random> is created and dropped again when
+// the test ends.
+func newTestDB(t *testing.T, dialect string) string {
+	t.Helper()
+	name := "gocake_gophercrm_" + randomHex(6)
+	switch dialect {
+	case dialectSQLite:
+		return "sqlite:///" + filepath.Join(t.TempDir(), name+".sqlite")
+	case dialectPostgres:
+		server := testServerURL(t, envTestPostgresURL)
+		adminURL := *server
+		adminURL.Path = "/postgres"
+		cc, err := pgx.ParseConfig(adminURL.String())
+		if err != nil {
+			t.Fatalf("%s: %v", envTestPostgresURL, err)
+		}
+		admin := sql.OpenDB(stdlib.GetConnector(*cc))
+		createTestDB(t, admin, `CREATE DATABASE "`+name+`"`, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+	case dialectMySQL:
+		server := testServerURL(t, envTestMySQLURL)
+		cfg := mysql.NewConfig()
+		if server.User != nil {
+			cfg.User = server.User.Username()
+			cfg.Passwd, _ = server.User.Password()
+		}
+		cfg.Net, cfg.Addr = "tcp", server.Host
+		connector, err := mysql.NewConnector(cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", envTestMySQLURL, err)
+		}
+		createTestDB(t, sql.OpenDB(connector), "CREATE DATABASE `"+name+"`", "DROP DATABASE IF EXISTS `"+name+"`")
+	default:
+		t.Fatalf("unsupported database dialect %q", dialect)
+	}
+	env := envTestPostgresURL
+	if dialect == dialectMySQL {
+		env = envTestMySQLURL
+	}
+	dsn, err := buildIsolatedTestDSN(testServerURL(t, env), name)
+	if err != nil {
+		t.Fatalf("%s: %v", env, err)
+	}
+	return dsn
+}
+
+func buildIsolatedTestDSN(server *url.URL, dbName string) (string, error) {
+	u := *server
+	q := u.Query()
+	for k := range q {
+		lower := strings.ToLower(k)
+		if lower == "database" || lower == "dbname" || lower == "host" || lower == "port" {
+			return "", fmt.Errorf("test server URL must not override %q query parameter", k)
+		}
+	}
+	u.Path = "/" + dbName
+	u.RawQuery = q.Encode()
+	dsn := u.String()
+	parsed, err := datasource.ParseDSN(dsn)
+	if err != nil {
+		return "", fmt.Errorf("parse isolated DSN: %w", err)
+	}
+	if db, _ := parsed["database"].(string); db != dbName {
+		return "", fmt.Errorf("isolated DSN resolved database %q, want %q", db, dbName)
+	}
+	return dsn, nil
+}
+
+func testServerURL(t *testing.T, env string) *url.URL {
+	t.Helper()
+	raw := strings.TrimSpace(os.Getenv(env))
+	if raw == "" {
+		t.Fatalf("%s is not set", env)
+	}
+	u, err := url.Parse(strings.TrimRight(raw, "/"))
+	if err != nil {
+		t.Fatalf("%s: %v", env, err)
+	}
+	return u
+}
+
+// createTestDB runs createSQL on the server now and dropSQL when the test
+// ends, after the application's own connections were dropped.
+func createTestDB(t *testing.T, admin *sql.DB, createSQL, dropSQL string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := admin.ExecContext(ctx, createSQL); err != nil {
+		_ = admin.Close()
+		t.Fatalf("%s: %v", createSQL, err)
+	}
+	t.Cleanup(func() {
+		defer func() { _ = admin.Close() }()
+		datasource.Drop("default")
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for wait := 50 * time.Millisecond; ; wait = min(2*wait, time.Second) {
+			_, err := admin.ExecContext(ctx, dropSQL)
+			if err == nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Errorf("%s: %v", dropSQL, err)
+				return
+			case <-time.After(wait):
+			}
+		}
+	})
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // Secrets of the test processes: random, and long enough for production

@@ -1,8 +1,67 @@
-# GopherCRM 2.0 (Headless Pure-JSON GoCake API)
+# GopherCRM v2 (alpha)
 
-**GopherCRM 2.0** is a complete **pure headless JSON CRM backend** built directly on [`github.com/gocake-dev/gocake`](https://github.com/gocake-dev/gocake) with **zero workarounds**, **zero HTML templates**, **zero `webroot/`**, and **zero CSV endpoints**.
+**Status: `v2.0.0-alpha.1`.** An experiment, not yet a replacement for v1.
 
-## Implemented Modules
+GopherCRM v2 is a rewrite of GopherCRM on the [GoCake](https://github.com/gocake-dev/gocake) framework: a **headless JSON API** in Go and a **React/Vite UI**, in one repository, served by one binary. It runs on SQLite, PostgreSQL, and MySQL or MariaDB.
+
+It is the successor experiment to the stable [`florinel-chis/GopherCRM`](https://github.com/florinel-chis/GopherCRM) **v1.4.x**, which remains the version to run in production today. v2 covers the core of v1 but not all of it; the [feature parity matrix](#feature-parity-with-gophercrm-v14x) says exactly what is and is not here. Expect breaking changes between alphas, and no upgrade path from a v1 database yet.
+
+- [Quick start](#quick-start): local SQLite, or Docker Compose with PostgreSQL
+- [Feature parity with GopherCRM v1.4.x](#feature-parity-with-gophercrm-v14x)
+- [Production](#production) and [environment variables](#environment-variables)
+- [Development](#development), [SECURITY.md](SECURITY.md), [AGENTS.md](AGENTS.md), [LICENSE](LICENSE) (MIT)
+
+## Feature parity with GopherCRM v1.4.x
+
+What `v2.0.0-alpha.1` has, compared with the stable v1.4.x. "Yes" means implemented and covered by the API tests in this repository; it does not mean field-tested the way v1 is.
+
+| Area | v1.4.x | v2.0.0-alpha.1 |
+| --- | --- | --- |
+| **Databases** | SQLite, MySQL 8, MariaDB 10.11 | SQLite, PostgreSQL, MariaDB (tested in CI on PostgreSQL 17 and MariaDB 11.4); MySQL 8 uses the same driver but is not in the test matrix yet |
+| **Sign-in** | Email and password, remember me | Yes: JWT access tokens with rotating refresh tokens |
+| Account lockout after failed sign-ins | Yes | **No.** Only per-address rate limiting |
+| Password reset by email, change own password | Yes | **No** |
+| Single sign-on (OpenID Connect) | Yes | **No** |
+| SCIM 2.0 provisioning | Yes | **No** |
+| Sign-in audit | Yes | **No** |
+| **Roles** | 4 system roles, custom roles, role audit | Yes |
+| API keys | Yes | Yes |
+| **Leads** | CRUD, search, convert to customer | Yes |
+| Lead and customer CSV export | Yes | **No.** v2 has no CSV endpoints by design; lists are JSON |
+| External ids for integrators | Yes | **No** |
+| **Customers** | CRUD, erasure of personal data on delete | Yes |
+| Erasure cascading to the same person's lead, customer and login | Yes | **Partial:** each record scrubs its own personal data on delete |
+| **Companies** | CRUD, normalised unique domain, unlink on delete | Yes |
+| Live customer and lead counts per company | Yes | **No** |
+| **Deals** | 5 stages, stage history, pipeline board with totals per currency | Yes |
+| **Products and quotes** | Catalogue, line pricing, draft/sent/accepted/rejected/expired | Yes |
+| Public quote page with accept or decline | Yes | Yes |
+| Quote email, printable page, PDF | Yes | **No** |
+| **Tickets** | Comments, internal notes, customer portal | Yes |
+| Email a staff comment to the customer | Yes | **No** |
+| **Tasks and labels** | Yes | Yes |
+| **Web forms** | Builder, honeypot, time trap, origin allowlist, double opt-in, lead or ticket target | Yes |
+| One-script-tag embed | Yes | **No.** A hosted form page and a JSON endpoint only |
+| reCAPTCHA v3, purge of old spam | Yes | **No** |
+| **Automations** | Triggers on lead, deal, ticket events and daily; dry run; run history | Yes |
+| Steps | wait, condition and branch, create task, assign owner, email, notify | **Partial:** create task, assign owner, notify. One condition per rule; no wait, branch or email step; no cancelling a run |
+| **Notifications** | Bell and inbox | Yes |
+| **Dashboard** | Totals, conversion rate, pipeline, won this month, charts, recent activity | **Partial:** totals, conversion rate, breakdowns, pipeline and won amounts. No activity feed or sales chart |
+| **Webhooks** | Signed, test ping, secret rotation, delivery log | Yes |
+| Webhook events | Create, update and delete of 7 record types | **Partial:** 10 business events (lead created and converted, customer created, deal created and stage changed, ticket created, quote sent, accepted and rejected, form submitted) |
+| Retry a delivery by hand | Yes | **No.** Automatic retries only (up to 5) |
+| **Answer-engine visibility (AEO)** | Profile, prompts, 6 engines, dashboard, citations, export | Yes (JSON export) |
+| Daily scheduled runs, suggested prompts, trend over time, CSV export | Yes | **No.** Runs start on demand |
+| **Settings** | Categories, reset to default | **Partial:** values are stored, edited and reset, but none changes the application's behaviour yet; operations are configured through environment variables |
+| **API reference** | OpenAPI (Swagger 2.0), offline page | **No.** `cake routes` and `cake inspect --json` list the endpoints |
+| **Background jobs** | In process | Yes: database-backed queue with retries, in process or as a separate worker |
+| **Packaging** | Docker Compose (SQLite, MySQL), release tarball, systemd guide | Dockerfile and Docker Compose (PostgreSQL). No release tarballs or systemd guide yet |
+| **Documentation** | User, administrator and operations guides | This README, `SECURITY.md`, `AGENTS.md`, `ui/README.md` |
+| **Upgrade from v1** | n/a | **No.** There is no migration of a v1 database |
+
+New in v2 and not in v1: PostgreSQL support, one binary that serves the UI and the API from one origin, refresh-token replay detection, and the same test suite run on all three databases.
+
+## Implemented modules
 
 - **Auth & RBAC (`authentication` + `authorization`):**
   - HS256 Bearer JWT (`15m`) + single-use rotating refresh tokens (`TokenStore` with automatic replay-detection family revocation) + immediate logout (`token_version++`) via `authentication.NewJWTFlow[model.User]`.
@@ -31,22 +90,37 @@
 
 Domain events, webhook deliveries, triggered automation runs, AEO visibility runs and emails go through GoCake's database-backed job queue (`jobs`), queued in the same transaction as the write that causes them. `cake server` runs the worker and the daily scheduler in the same process (`command.BackgroundRunner`). To run them apart, start the server with `EMBEDDED_WORKER=false` and run `cake jobs work` beside it; `cake jobs status` and `cake jobs retry-dead` inspect and requeue jobs.
 
-## Quick Start
+## Quick start
 
-Local development (debug mode generates a salt in `tmp/security-salt` and uses `tmp/dev.sqlite`):
+### Local development on SQLite
+
+Needs Go 1.27 and Node 22. Debug mode generates a salt in `tmp/security-salt` and uses `tmp/dev.sqlite`, so nothing else has to be configured.
 
 ```bash
 export DEBUG=true
 go run ./cmd/cake migrations migrate
 go run ./cmd/cake admin create --name "Admin" --email admin@example.com --password 'a-long-passphrase-1'
-go run ./cmd/cake server            # http://localhost:8765
-cd ui && npm install && npm run dev # http://127.0.0.1:5173, proxies /api/v1 to :8765
+go run ./cmd/cake server            # terminal 1: API on http://localhost:8765
+cd ui && npm install && npm run dev # terminal 2: UI on http://127.0.0.1:5173, proxies /api/v1 to :8765
 ```
 
-Run backend tests:
+Sign in at http://127.0.0.1:5173 with the email and password above. `make dev` runs the migrate and server steps.
+
+### Docker Compose with PostgreSQL
+
+Needs Docker with Compose v2. [`compose.yaml`](compose.yaml) builds the image (UI included), starts PostgreSQL 17, applies the migrations, and serves the API and the UI on one origin.
+
 ```bash
-go vet ./... && go test -race ./...
+docker compose up -d --build
+docker compose run --rm -e ADMIN_PASSWORD='a-long-passphrase-1' gophercrm \
+  admin create --name "Admin" --email admin@example.com
 ```
+
+Open http://localhost:8765 and sign in. `http://localhost:8765/readyz` answers 200 once the database is reachable.
+
+- The `migrate` service runs `migrations migrate` before the server starts, on every `up`. To run it by hand: `docker compose run --rm gophercrm migrations migrate`.
+- `compose.yaml` binds `127.0.0.1:8765:8765` (loopback-only) by default and ships **placeholder** values for `SECURITY_SALT`, `JWT_SECRET` and the PostgreSQL password so that the quickstart works locally without exposing placeholder credentials on the network. Before exposing an instance (`GOPHERCRM_BIND_HOST=0.0.0.0`), generate independent secrets (`openssl rand -hex 32`) and a strong administrator password in the environment or a `.env` file next to it. The image itself has no default secret and refuses to start without them.
+- `docker compose down` keeps the data in the `postgres-data` volume; `docker compose down -v` deletes it.
 
 ## Production
 
@@ -54,13 +128,13 @@ Without `DEBUG=true` the application fails closed: every command refuses to star
 
 ```bash
 export SECURITY_SALT="$(openssl rand -hex 32)" JWT_SECRET="$(openssl rand -hex 32)"
-export DATABASE_URL='postgres://user:pass@db:5432/gophercrm?sslmode=require'
+export DATABASE_URL='postgres://user:pass@db:5432/gophercrm?ssl=true&ssl_mode=require'
 export APP_FULL_BASE_URL='https://crm.example.com' MAILER_URL='smtp://user:pass@smtp.example.com:587'
 
 (cd ui && npm ci && npm run build)   # ui/dist
 go build -o gophercrm ./cmd/cake
 ./gophercrm migrations migrate
-ADMIN_PASSWORD='...' ./gophercrm admin create --name "Admin" --email admin@example.com
+ADMIN_PASSWORD='change-this-admin-passphrase-1' ./gophercrm admin create --name "Admin" --email admin@example.com
 ./gophercrm deploy check             # verifies the settings above, the database and pending migrations
 UI_DIST_DIR=ui/dist ./gophercrm server -H 0.0.0.0
 ```
@@ -107,9 +181,22 @@ The names `cake deploy check` verifies (`SECURITY_SALT`, `DATABASE_URL`, `APP_FU
 - **API keys** expire after `expires_in_days` (1 to 365); without it they expire after 365 days.
 - **Permissions** of a role are read on every request, so a change applies to the next request of its users.
 
-## Module path
+## Development
 
-The Go module is `github.com/gocake-dev/gophercrm/v2`. Until GoCake `v0.4.0` is tagged, `go.mod` replaces `github.com/gocake-dev/gocake` with a checkout next to this repository (`../gocake`).
+The Go module is `github.com/gocake-dev/gophercrm/v2`, on a tagged GoCake release (see `go.mod`).
+
+```bash
+make lint          # gofmt, go vet, golangci-lint
+make test          # go test -race ./... on SQLite
+make test-multidb  # the portability test on SQLite, PostgreSQL and MySQL/MariaDB, then the whole suite on each server
+make build-ui      # ui/dist
+make test-e2e      # Playwright browser tests against a freshly built backend
+make docker-build  # the container image
+```
+
+`make test-multidb` needs a PostgreSQL and a MySQL or MariaDB server. `GOCAKE_TEST_POSTGRES_URL` and `GOCAKE_TEST_MYSQL_URL` name them as `scheme://user:password@host:port`, without a database: every run creates and drops its own database named `gocake_gophercrm_<random>`, so the user needs the right to do that. Without the variables the tests run on SQLite only. `GOPHERCRM_TEST_DIALECT=postgres` (or `mysql`) runs every test of the root package on that server instead of SQLite.
+
+CI (`.github/workflows/ci.yml`) runs the lint, the tests against PostgreSQL 17 and MariaDB 11.4, the UI build with the browser tests, and the image build. [AGENTS.md](AGENTS.md) describes the architecture and the rules a change has to keep.
 
 ## UI
 

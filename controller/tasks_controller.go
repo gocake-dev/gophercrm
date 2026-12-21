@@ -62,7 +62,7 @@ func NewTasksController(t *model.Tables, policy *authorization.RolePermissionPol
 				if err != nil {
 					return nil, err
 				}
-				defer rows.Close()
+				defer func() { _ = rows.Close() }()
 				var ids []any
 				for rows.Next() {
 					var tid int
@@ -112,7 +112,7 @@ func (c *TasksController) Labels(ctx context.Context, id int) error {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		var ids []any
 		for rows.Next() {
 			var lid int

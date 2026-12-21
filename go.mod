@@ -4,7 +4,9 @@ go 1.27.0
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.62.0
-	github.com/gocake-dev/gocake v0.3.0
+	github.com/go-sql-driver/mysql v1.11.0
+	github.com/gocake-dev/gocake v0.4.0
+	github.com/jackc/pgx/v5 v5.13.0
 	github.com/openai/openai-go/v3 v3.50.0
 )
 
@@ -15,13 +17,11 @@ require (
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/go-sql-driver/mysql v1.11.0 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/leonelquinteros/gotext v1.8.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
@@ -49,5 +49,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
-
-replace github.com/gocake-dev/gocake => ../gocake

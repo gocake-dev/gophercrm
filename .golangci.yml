@@ -1,0 +1,28 @@
+# golangci-lint v2 configuration: the default linters plus a few that catch
+# real bugs in a database-backed HTTP service. `make lint` and CI expect 0 issues.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - misspell
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Tests may ignore the error of a cleanup or of a response write.
+      - path: _test\.go
+        linters:
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt

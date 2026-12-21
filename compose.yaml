@@ -1,0 +1,68 @@
+# Local quickstart close to production: PostgreSQL 17 and GopherCRM (API and
+# UI on one origin) at http://localhost:8765.
+#
+#   docker compose up -d --build
+#   docker compose run --rm -e ADMIN_PASSWORD='a-long-passphrase-1' gophercrm \
+#     admin create --name "Admin" --email admin@example.com
+#
+# The `migrate` service applies the pending migrations before the server
+# starts, on every `up`.
+#
+# The values after `:-` below are PLACEHOLDERS that make the quickstart work.
+# In production set your own in the environment or in a `.env` file next to
+# this one, for instance with `openssl rand -hex 32`:
+#
+#   SECURITY_SALT=...  JWT_SECRET=...  POSTGRES_PASSWORD=...
+
+x-gophercrm: &gophercrm
+  image: gophercrm:local
+  build: .
+  environment: &gophercrm-env
+    # Override in production: secrets of at least 32 bytes each.
+    SECURITY_SALT: ${SECURITY_SALT:-change-me-in-production-at-least-32-chars}
+    JWT_SECRET: ${JWT_SECRET:-change-me-in-production-at-least-32-chars}
+    DATABASE_URL: postgres://gophercrm:${POSTGRES_PASSWORD:-change-me-in-production}@postgres:5432/gophercrm?ssl=false
+    APP_FULL_BASE_URL: ${APP_FULL_BASE_URL:-http://localhost:8765}
+    MAILER_URL: ${MAILER_URL:-}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gophercrm
+      POSTGRES_DB: gophercrm
+      # Override in production.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-in-production}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gophercrm -d gophercrm"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    <<: *gophercrm
+    command: ["migrations", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  gophercrm:
+    <<: *gophercrm
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      # Loopback-only by default so placeholder quickstart credentials are never exposed on the LAN.
+      # To expose externally, generate independent SECURITY_SALT, JWT_SECRET, POSTGRES_PASSWORD,
+      # and administrator password first, then set GOPHERCRM_BIND_HOST=0.0.0.0.
+      - "${GOPHERCRM_BIND_HOST:-127.0.0.1}:8765:8765"
+
+volumes:
+  postgres-data:

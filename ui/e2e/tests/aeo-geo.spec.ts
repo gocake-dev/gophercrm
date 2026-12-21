@@ -55,7 +55,7 @@ test.describe('GEO / Answer-Engine Visibility (AEO)', () => {
     await expect(page.getByTestId('aeo-run-btn')).toBeDisabled();
 
     const refused = await request.post('/api/v1/aeo/runs', { headers: { Authorization: `Bearer ${token}` } });
-    expect(refused.status()).toBe(400);
+    expect(refused.status()).toBe(422);
     expect((await refused.json()).message).toContain('configure at least one answer engine provider');
     expect(engine.requests).toHaveLength(0);
   });
